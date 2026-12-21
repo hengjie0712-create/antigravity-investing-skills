@@ -12,13 +12,13 @@
 
 | 类别 | 仓库路径 | 源路径 | 说明 |
 |---|---|---|---|
-| **核心投研技能** | `skills/stock-rating/` | `01_公司研究/.agents/skills/stock-rating/` | 全行业三维股票评级与四引擎活公式估值闭环（当前基线 **v4.0**） |
+| **核心投研技能** | `skills/stock-rating/` | `01_公司研究/.agents/skills/stock-rating/` | 全行业三维股票评级与四引擎活公式估值闭环（当前基线 **v4.0.1**，变更见 `skills/stock-rating/CHANGELOG.md`） |
 | **逆向估值技能** | `skills/reverse-dcf/` | `01_公司研究/.agents/skills/reverse-dcf/` | 业务视角逆向 DCF 与现价隐含预期拆解（支持 5Y/10Y Fade/金融 RI/周期资源） |
 | **三表建模技能** | `skills/cas-3-statement-model/` | `01_公司研究/.agents/skills/cas-3-statement-model/` | 独立 CAS 三表联动 Excel 模型与会计准则差异口径 |
 | **财报跟踪技能** | `skills/earnings-and-thesis/` | `01_公司研究/.agents/skills/earnings-and-thesis/` | A/H 股业绩前瞻、财报点评与 KD 核心逻辑跟踪 |
 | **行业可比技能** | `skills/sector-and-comps/` | `01_公司研究/.agents/skills/sector-and-comps/` | 行业深度、竞争格局与 Trading Comps 活公式可比表 |
-| **周期模式技能** | `skills/industry-cycle-pattern-recognition/` | `02_专题研究/投资模式识别研究/03_模式识别框架技能/` | 双周期（移动互联网 × 新能源）大产业周期模式识别框架技能 |
-| **多 Agent 插件** | `plugins/agent-hub/` | `~/.gemini/config/plugins/agent-hub/` | 自研 Agent Hub Orchestrator 插件（MCP 入口、规则、技能与图标） |
+| **周期模式技能** | `skills/industry-cycle-pattern-recognition/` | `02_专题研究/投资模式识别研究/03_模式识别框架技能/` | 双周期（移动互联网 × 新能源）大产业周期模式识别框架技能；内置 `01–04` 信号库与反例库可独立运行（原始百页逐案报告为作者私有扩展归档），输出**板块配置强度（超配/标配/低配/回避）**，不含个股仓位建议 |
+| **多 Agent 插件** | `plugins/agent-hub/` | `~/.gemini/config/plugins/agent-hub/` | **需搭配本地私有桌面端 `AgentHub.app`（`hub.mcp_server`），仅作桥接示例，无法独立运行**（含 MCP 入口、规则、技能与图标；详见 `plugins/agent-hub/README.md`） |
 | **全局/项目规则** | `rules/global_GEMINI.md`<br>`rules/workspace_01_company_GEMINI.md` | `~/.gemini/config/GEMINI.md`<br>`01_公司研究/GEMINI.md` | HTML 默认本地预览、按需加载、Skill 唯一路由表与交付规范 |
 
 ---
@@ -29,6 +29,8 @@
 |---|---|---|---|
 | **`stock-rating-v4.0`** | `releases/stock-rating-v4.0_2026-12-21/` | 2026-12-21 | 四引擎统一 v4.0 + `fair_value_anchor` + 治理折价 + `rating_evidence` + Red Team + 黄金回归测试集（10/10 PASS） |
 | **`stock-rating-v3.6`** | `releases/stock-rating-v3.6_2026-12-21/` | 2026-12-21 | 升级 v4.0 前的完整基线快照（含 v3.5 与 v3.6 两轮评估报告） |
+
+> **历史评估文档说明**：`releases/*/evaluation_docs/` 为对应大版本发布前的架构评估与设计蓝图归档（其中 AI 工程打分仅作内部重构自检清单参考，不代表外部实证检验）；正式已发布变更请查阅 [`skills/stock-rating/CHANGELOG.md`](skills/stock-rating/CHANGELOG.md)。
 
 ---
 

@@ -19,6 +19,31 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 
+def _find_kline_path(workspace_dir: Path, name: str, code: str) -> Path:
+    candidates: List[str] = []
+    if name:
+        candidates.append(name)
+        for sfx in ("-SW", "-W", "-B", "-S"):
+            if name.endswith(sfx):
+                candidates.append(name[: -len(sfx)])
+                break
+    for cand in candidates:
+        kp = workspace_dir / cand / "_data" / "kline.json"
+        if kp.is_file():
+            return kp
+    if code:
+        for mp in sorted(workspace_dir.glob("*/_data/model.json")):
+            try:
+                m = json.loads(mp.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if str(m.get("code") or "").strip().upper() == code.strip().upper():
+                kp = mp.parent / "kline.json"
+                if kp.is_file():
+                    return kp
+    return workspace_dir / name / "_data" / "kline.json"
+
+
 def _load_kline_series(kline_path: Path) -> List[Tuple[str, float]]:
     if not kline_path.is_file():
         return []
@@ -84,7 +109,7 @@ def run_backtest(ledger_path: Path, workspace_dir: Path) -> Dict[str, Any]:
         except ValueError:
             bull = None
 
-        kline_p = workspace_dir / name / "_data" / "kline.json"
+        kline_p = _find_kline_path(workspace_dir, name, str(r.get("code") or ""))
         series = _load_kline_series(kline_p)
         last_px = series[-1][1] if series else None
         r3 = _forward_return(series, pdate, cur_px, 63)

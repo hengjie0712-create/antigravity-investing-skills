@@ -79,6 +79,7 @@ description: >-
 
 ### Phase 2：全行业业务驱动建模与 L0–L6 硬门禁审计
 1. 构建 `<公司名>/_data/model.json`（**`"schema_version": "4.0"`**）：满足底层驱动、核心分部/管线 ≥70% 配有效 `deep_dive`、Biotech 必配完整 `pipeline_catalog` 且禁打包 >10%；建议同时填齐 **`governance_scorecard`**（8 项 0–2 分联动净现金折价 `≤6→30% / 7–11→10% / ≥12→0%`）、**`rating_evidence`**（客观推导 `S/A/B/C × 1–5`）与可选 **`trading_comps`** / **`fade_years`**；与 Non-IFRS 卖方对比时须补充 `sbc_addback` / `model_adjusted_ni`（严禁把 SBC 加回 UFCF）；触发极端偏离时必填 `variant_perception`。
+   - **判断优先于门禁**：`governance_scorecard`、`trading_comps`、`fade_years` 建议在深度首次覆盖中启用；轻量级跟踪更新可按需留空，避免沦为填表式研究。
 2. **估值计算与 L0 硬门禁（R1–R8）**（四大引擎统一 `v4.0`，**要求 ≥7/8 且 R1/R2/R6/R7/R8 全过**；失败直接 `exit 2` 不落盘）：
    ```bash
    .venv/bin/python3 .agents/skills/stock-rating/scripts/dcf_engine.py \

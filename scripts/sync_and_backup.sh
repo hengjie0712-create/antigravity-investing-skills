@@ -7,8 +7,8 @@ set -euo pipefail
 #   ./scripts/sync_and_backup.sh stock-rating-v4.0      # 同步 + 冻结 releases/ 快照 + 打 tag + 推送
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-WS_ROOT="${ANTIGRAVITY_WS_ROOT:-/Users/hengjie/Documents/投研工作台}"
-GEMINI_CFG="${GEMINI_CONFIG_DIR:-/Users/hengjie/.gemini/config}"
+WS_ROOT="${ANTIGRAVITY_WS_ROOT:-$HOME/Documents/投研工作台}"
+GEMINI_CFG="${GEMINI_CONFIG_DIR:-$HOME/.gemini/config}"
 RELEASE_NAME="${1:-}"
 TODAY="$(date +%Y-%m-%d)"
 

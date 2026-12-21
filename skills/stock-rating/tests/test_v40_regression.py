@@ -27,6 +27,7 @@ SCRIPTS_DIR = SKILL_DIR / "scripts"
 REV_DCF_SCRIPT = SKILL_DIR.parent / "reverse-dcf" / "scripts" / "reverse_dcf_engine.py"
 
 sys.path.insert(0, str(SCRIPTS_DIR))
+import audit_xlsx  # noqa: E402
 import dcf_engine  # noqa: E402
 import rating_engine  # noqa: E402
 import render_core_html  # noqa: E402
@@ -192,7 +193,7 @@ class TestStockRatingV40(unittest.TestCase):
         h_dcf = render_core_html.render_html(m_dcf, r_dcf, {"rating": "S5M", "company": "S", "size": 5, "strategy": "M"}, {}, None, tpl_path, ec_path, False)
         self.assertIn("同业 P25–P75", h_dcf)
 
-    def test_07_excel_build_and_manifest_dcf_with_comps(self):
+    def test_07a_excel_build_and_manifest_dcf_with_comps(self):
         m = _load_fixture("dcf_composite_streams.json")
         with tempfile.TemporaryDirectory() as td:
             mp = Path(td) / "model.json"
@@ -206,6 +207,26 @@ class TestStockRatingV40(unittest.TestCase):
             # Ensure manifest includes consensus ni_diff_pct check (E1)
             man_obj = json.loads(man.read_text(encoding="utf-8"))
             self.assertTrue(any("一致预期净利偏差" in c["name"] for c in man_obj["checks"]))
+            # Verify sheet presence and zero circular references (works without LibreOffice)
+            sheets, cells_by_sheet, _ = audit_xlsx.parse_xlsx(str(xp))
+            self.assertIn("可比估值", sheets)
+            formula_count = sum(
+                1 for sh in sheets for info in cells_by_sheet[sh].values() if info["formula"] is not None
+            )
+            self.assertGreater(formula_count, 0)
+            self.assertEqual(audit_xlsx.detect_cycles(sheets, cells_by_sheet), [])
+
+    @unittest.skipUnless(audit_xlsx.find_soffice(), "未检测到 LibreOffice (soffice)，跳过重算审计")
+    def test_07b_excel_libreoffice_recalc(self):
+        m = _load_fixture("dcf_composite_streams.json")
+        with tempfile.TemporaryDirectory() as td:
+            mp = Path(td) / "model.json"
+            rp = Path(td) / "dcf_result.json"
+            xp = Path(td) / "model.xlsx"
+            man = Path(td) / "manifest.json"
+            mp.write_text(json.dumps(m, ensure_ascii=False), encoding="utf-8")
+            subprocess.run([sys.executable, str(SCRIPTS_DIR / "dcf_engine.py"), str(mp), "-o", str(rp), "--strict-variant"], check=True)
+            subprocess.run([sys.executable, str(SCRIPTS_DIR / "build_dcf_xlsx.py"), str(mp), "-o", str(xp), "--manifest", str(man)], check=True)
             # Run audit_xlsx with LibreOffice recalc
             aud = subprocess.run(
                 [sys.executable, str(SCRIPTS_DIR / "audit_xlsx.py"), str(xp), "--recalc", "--sanitize", "--mirror", str(rp), "--manifest", str(man), "--strict-variant"],

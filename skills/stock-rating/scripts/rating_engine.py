@@ -483,6 +483,14 @@ def upsert_ratings_ledger(ledger_path: str, res: Dict[str, Any], dcf_res: Option
     k_chk = res.get("k_criteria_check") or {}
     vpc = res.get("variant_perception_check") or {}
     fva = (dcf_res or {}).get("fair_value_anchor") or {}
+    anchor_val = fva.get("value")
+    anchor_src = str(fva.get("anchor_source") or "")
+    if anchor_val is None and dcf_res:
+        anchor_val = dcf_res.get("weighted_mid_vps")
+        if anchor_val is None:
+            anchor_val = (dcf_res.get("valuation_range") or {}).get("base_mid")
+        if anchor_val is not None and not anchor_src:
+            anchor_src = "legacy_weighted_mid"
     bear_vps = None
     bull_vps = None
     for sc in (dcf_res or {}).get("scenarios") or []:
@@ -504,8 +512,8 @@ def upsert_ratings_ledger(ledger_path: str, res: Dict[str, Any], dcf_res: Option
         "strategy": str(res.get("strategy") or ""),
         "confidence": str(res.get("confidence") or ""),
         "current_price": f"{float(cur_px):.4f}" if cur_px is not None else "",
-        "anchor_value": f"{float(fva['value']):.4f}" if fva.get("value") is not None else "",
-        "anchor_source": str(fva.get("anchor_source") or ""),
+        "anchor_value": f"{float(anchor_val):.4f}" if anchor_val is not None else "",
+        "anchor_source": anchor_src,
         "bear_vps": f"{float(bear_vps):.4f}" if bear_vps is not None else "",
         "bull_vps": f"{float(bull_vps):.4f}" if bull_vps is not None else "",
         "upside_pct": f"{float(k_chk['upside_pct']):.2f}" if k_chk.get("upside_pct") is not None else "",
