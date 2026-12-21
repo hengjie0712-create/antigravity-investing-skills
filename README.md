@@ -1,8 +1,10 @@
-# Antigravity Handcrafted Skills & Plugins Backup
+# Antigravity Investing Skills & Plugins
 
 本仓库是 **Antigravity 自研（手搓）投研技能、编排插件与规则体系** 的统一版本备份仓，用于重大版本升级前的基线冻结、跨设备恢复与历史回溯。
 
 > **隐私与安全**：已排除第三方技能/插件（如 `alphapai-research`、`browser-use`），并严格剔除 `.venv/`、`.env*`、`__pycache__/`、`.DS_Store` 及任何凭据文件。
+
+> **数据接口备注**：部分数据 MCP 接口是付费的信息源，实际下载者可以按自己的需求或数据管线现况进行修正。
 
 ---
 
@@ -45,9 +47,11 @@
 
 ## 四、跨设备恢复指引
 
-1. 克隆私有仓库：
+1. 克隆仓库：
    ```bash
-   git clone git@github.com:hengjie0712-create/antigravity-skills.git
+   git clone https://github.com/hengjie0712-create/antigravity-investing-skills.git
+   # 或 SSH：
+   git clone git@github.com:hengjie0712-create/antigravity-investing-skills.git
    ```
 2. 将 `skills/stock-rating`、`skills/reverse-dcf` 等 5 个投研技能复制或软链至 `<工作区>/01_公司研究/.agents/skills/`；
 3. 将 `skills/industry-cycle-pattern-recognition` 复制回专题研究目录；
