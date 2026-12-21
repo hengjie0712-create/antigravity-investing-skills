@@ -1,0 +1,33 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+._*
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+
+# Secrets & Environment
+.env
+.env.*
+*.pem
+*.key
+*_token*
+*credentials*.json
+
+# Logs, Databases & Temp QA artifacts
+*.log
+*.sqlite
+*.db
+qa/
+_tmp/
+tmp/

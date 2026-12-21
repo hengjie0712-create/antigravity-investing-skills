@@ -1,0 +1,12 @@
+{
+  "name": "agent-hub",
+  "displayName": "Agent Hub Orchestrator",
+  "description": "以 Antigravity 为统一窗口核心，自动调度本机另外 5 个已订阅 AI Agent（Qoder CN、WorkBuddy、ZCode、MiniMax Code、Codex）执行子任务委派、交付前交叉复核修订、额度感知路由、多轮圆桌共创与 Git Worktree 隔离开发。",
+  "version": "0.3.0",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "看看我 6 个 AI Agent 当前的额度水位、冷却状态和推荐阵容",
+    "拉 ZCode、WorkBuddy 和 MiniMax 开个两轮圆桌共创，讨论当前项目的架构改进",
+    "列出我所有项目的 Git 进展、活跃会话和最近协作任务"
+  ]
+}

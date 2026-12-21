@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{PAGE_TITLE}}</title>
+{{ECHARTS_SCRIPT_TAG}}
+<style>
+  :root{
+    --bg:#F5F6F8; --card:#FFFFFF; --line:#E4E7EC;
+    --ink:#14171F; --ink2:#525A66; --ink3:#858E9B;
+    --up:#C0392B; --up-bg:#FDEDEC; --down:#1E8449; --down-bg:#E9F7EF;
+    --accent:#1B4F72; --accent-bg:#EBF3FA; --warn:#9A6700; --warn-bg:#FEF5E7;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font-family:"PingFang SC","Microsoft YaHei","Hiragino Sans GB",system-ui,-apple-system,"Segoe UI",sans-serif;
+       font-size:14px;line-height:1.68;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1100px;margin:0 auto;padding:28px 22px 60px}
+  h1{font-size:24px;font-weight:700;margin:0 0 6px;letter-spacing:-.2px}
+  h2{font-size:17px;font-weight:700;margin:32px 0 12px;padding-left:10px;border-left:3.5px solid var(--accent)}
+  h3{font-size:14px;font-weight:700;margin:0 0 8px}
+  p{margin:6px 0}
+  .sub{color:var(--ink2);font-size:13px;margin:0}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px}
+  .hero{padding:22px 24px;margin-top:14px}
+  .heroTop{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+  .pill{display:inline-flex;align-items:center;gap:6px;border-radius:8px;padding:6px 14px;font-size:15px;font-weight:700}
+  .v-deeply_conservative,.v-conservative{background:var(--down);color:#fff}
+  .v-fairly_priced{background:var(--accent);color:#fff}
+  .v-optimistic{background:#B9770E;color:#fff}
+  .v-priced_for_perfection{background:var(--up);color:#fff}
+  .v-unsolved{background:#566573;color:#fff}
+  .risk-ok{background:var(--down-bg);color:var(--down);border:1px solid #BCE5CC}
+  .risk-warn{background:var(--warn-bg);color:var(--warn);border:1px solid #F5DBA8}
+  .risk-danger{background:var(--up-bg);color:var(--up);border:1px solid #F5C6C2}
+  .lead{background:var(--accent-bg);border-left:3.5px solid var(--accent);border-radius:0 10px 10px 0;
+        padding:14px 16px;margin:16px 0 0;font-size:14.5px;line-height:1.72}
+  .kpis4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:16px}
+  .kpi{background:#F8F9FB;border:1px solid #ECEFF3;border-radius:10px;padding:12px 14px}
+  .kpi .lab{font-size:12px;color:var(--ink2);margin-bottom:4px}
+  .kpi .val{font-size:19px;font-weight:700;line-height:1.25;font-variant-numeric:tabular-nums}
+  .kpi .note{font-size:11.5px;color:var(--ink3);margin-top:4px;line-height:1.45}
+  .up{color:var(--up)} .down{color:var(--down)} .acc{color:var(--accent)} .warn{color:var(--warn)}
+  .segGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-top:14px}
+  .segCard{background:#FAFBFD;border:1px solid var(--line);border-radius:10px;padding:13px 15px}
+  .segHead{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px}
+  .segName{font-size:13.5px;font-weight:700;color:var(--accent)}
+  .segShare{font-size:11.5px;color:var(--ink2);background:#EDF1F6;border-radius:999px;padding:1px 8px;white-space:nowrap}
+  .segBody{font-size:13px;color:var(--ink);line-height:1.6}
+  .segMeta{font-size:12px;color:var(--ink2);margin-top:6px;padding-top:6px;border-top:1px dashed var(--line)}
+  table{width:100%;border-collapse:collapse;font-size:13px;background:var(--card)}
+  th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+  th{background:#F1F3F6;font-weight:600;color:#2C333D}
+  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  td .subval{display:block;font-size:11px;color:var(--ink3);font-weight:400;margin-top:1px}
+  .tblwrap{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow-x:auto;margin-top:14px}
+  .chartbox{height:350px;width:100%}
+  .chartbox.tall{height:390px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:14px}
+  .badge{display:inline-block;border-radius:6px;padding:2px 8px;font-size:12px;font-weight:600;white-space:nowrap}
+  .b-ok{background:var(--down-bg);color:var(--down)}
+  .b-danger,.b-no{background:var(--up-bg);color:var(--up)}
+  .b-warn{background:var(--warn-bg);color:var(--warn)}
+  .b-info{background:var(--accent-bg);color:var(--accent)}
+  .simCard{background:#FAFBFD;border:1px solid #D3DFEC;margin-top:14px}
+  .simHead{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px}
+  .simControls{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+  .ctrl label{display:flex;justify-content:space-between;font-size:12.5px;color:var(--ink2);margin-bottom:4px}
+  .ctrl label b{color:var(--ink);font-variant-numeric:tabular-nums}
+  .ctrl input[type=range]{width:100%;accent-color:var(--accent);cursor:pointer}
+  .simBar{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:14px;padding-top:14px;border-top:1px dashed var(--line)}
+  .simStat{background:#fff;border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+  .simStat .sl{font-size:11.5px;color:var(--ink2)}
+  .simStat .sv{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums;margin-top:2px}
+  .btn{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:6px;padding:5px 12px;font-size:12px;cursor:pointer;font-weight:500}
+  .btn:hover{border-color:var(--accent);color:var(--accent)}
+  .cell-easy{background:#E9F7EF;color:#145A32;font-weight:600}
+  .cell-mid{background:#FEF5E7;color:#7D5A00}
+  .cell-hard{background:#FDEDEC;color:#922B21;font-weight:600}
+  .cell-base{outline:2px solid var(--accent);font-weight:700}
+  .note{font-size:12px;color:var(--ink2);margin-top:8px}
+  ul{margin:6px 0 6px 18px;padding:0} li{margin:5px 0}
+  details.appendix{margin-top:22px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 18px}
+  details.appendix summary{cursor:pointer;font-weight:700;color:var(--accent);font-size:14px;list-style:none;display:flex;justify-content:space-between;align-items:center}
+  details.appendix summary::after{content:"点击展开 ▾";font-size:12px;font-weight:500;color:var(--ink2)}
+  details.appendix[open] summary::after{content:"收起 ▴"}
+  .foot{margin-top:30px;font-size:12px;color:var(--ink3);border-top:1px solid var(--line);padding-top:12px}
+  @media (max-width:880px){
+    .kpis4,.simControls,.simBar,.grid2{grid-template-columns:1fr 1fr}
+  }
+  @media (max-width:560px){
+    .kpis4,.simControls,.simBar,.grid2{grid-template-columns:1fr}
+  }
+  @media print{
+    body{background:#fff}
+    .simCard{display:none}
+    .card,.tblwrap{break-inside:avoid;border-color:#ccc}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>{{COMPANY_NAME}}（{{TICKER}}）· 当前股价定价了怎样的业务预期？</h1>
+  <p class="sub">
+    行情截至 <b>{{PRICE_DATE}} 收盘</b>（{{CURRENT_PRICE_STR}}，总市值 {{MKTCAP_STR}} {{UNIT}}）｜ 财报币种 <b>{{CURRENCY}}</b>（{{FX_NOTE}}）｜ 模型：{{HORIZON_SIMPLE_LABEL}}
+  </p>
+
+  <!-- 顶部业务摘要快照 -->
+  <div class="card hero">
+    <div class="heroTop">
+      <div class="pill v-{{VERDICT_CODE}}">市场预期判定：{{VERDICT_LABEL}}</div>
+      <div class="pill risk-{{RISK_LEVEL}}">{{RISK_ICON}} {{RISK_LABEL}}</div>
+    </div>
+
+    <div class="lead">
+      <b>一句话读懂现价：</b>{{ONE_LINE_BUSINESS_CONCLUSION}}
+    </div>
+
+    <div class="kpis4">
+      <div class="kpi">
+        <div class="lab">① 市场给主业的真实出价</div>
+        <div class="val acc">{{MAIN_BIZ_EV_STR}}</div>
+        <div class="note">{{MAIN_BIZ_EV_NOTE}}</div>
+      </div>
+      <div class="kpi">
+        <div class="lab">② 现价隐含的业务增长</div>
+        <div class="val {{GROWTH_COLOR_CLASS}}">{{IMPLIED_GROWTH_HEADLINE}}</div>
+        <div class="note">{{IMPLIED_GROWTH_SUBNOTE}}</div>
+      </div>
+      <div class="kpi">
+        <div class="lab">③ 现价隐含的盈利/价格战预期</div>
+        <div class="val {{MARGIN_COLOR_CLASS}}">{{IMPLIED_MARGIN_HEADLINE}}</div>
+        <div class="note">{{IMPLIED_MARGIN_SUBNOTE}}</div>
+      </div>
+      <div class="kpi">
+        <div class="lab">④ 实在底价与资金安全垫</div>
+        <div class="val {{FLOOR_COLOR_CLASS}}">{{REAL_FLOOR_HEADLINE}}</div>
+        <div class="note">{{REAL_FLOOR_SUBNOTE}}</div>
+      </div>
+    </div>
+
+    <!-- 各核心业务板块预期速览 -->
+    <div style="margin-top:16px">
+      <div style="font-size:12.5px;font-weight:700;color:var(--ink2);margin-bottom:8px">各核心业务板块 · 市场当前定价拆解</div>
+      <div class="segGrid">
+        {{SEGMENT_CARDS_HTML}}
+      </div>
+    </div>
+  </div>
+
+  <!-- 一、业务拆解：近3年逐年收入 + 毛利率 + 营业利润率 + 5年后永续锚 -->
+  <h2>一、业务与竞争状态拆解：近 3 年收入/毛利率/营业利润率预期及 5 年后永续锚</h2>
+  <div style="background:#FAFBFD;border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:13px;color:var(--ink2)">
+    <b style="color:var(--accent)">估值标尺（{{COMPETITIVE_POS_LABEL}}）：</b>折现率 {{WACC_STR}}（默认 10% 标尺）｜ 5 年后永续增速：{{TERMINAL_GROWTH_RULE_NOTE}}
+  </div>
+  <div class="grid2" style="margin-top:0">
+    <div class="card">
+      <h3>分部营收演进（现价量价联合剧本 vs 基准/卖方预期）</h3>
+      <div id="chart-segments" class="chartbox"></div>
+      <p class="note">{{SEG_CHART_NOTE}}</p>
+    </div>
+    <div class="card">
+      <h3>近 3 年毛利率与营业利润率走势（竞争格局与价格战压力）</h3>
+      <div id="chart-margins" class="chartbox"></div>
+      <p class="note">实线 = 基准/卖方预期利润率走势；虚线 = 现价隐含的竞争压缩后利润率（直观体现现价计入了多深的毛利/价格战下滑）。</p>
+    </div>
+  </div>
+
+  <div class="tblwrap">
+    {{NEAR3Y_PNL_TABLE_HTML}}
+  </div>
+
+  <div class="tblwrap">
+    {{SEGMENT_TABLE_HTML}}
+  </div>
+  <p class="note">{{MARGIN_PRESSURE_NOTE}}</p>
+
+  <!-- 二、资产家底、实在底价与现金流排雷 -->
+  <h2>二、资产家底、实在底价与现金流排雷（防类房企断流风险）</h2>
+  <div class="grid2" style="margin-top:0">
+    <div class="card">
+      <h3>每股价值安全垫：现价 vs 实在底价（{{PRICE_CURRENCY}}）</h3>
+      <div id="chart-floors" class="chartbox"></div>
+      <p class="note">挤水分清算底价 = 100% 非受限现金 + 70% 应收 + 50% 存货 + 40% 固定资产 + 50% 联营 − 100% 全部总负债与少数股东。</p>
+    </div>
+    <div class="card">
+      <h3>近几年自身造血能力：经营现金流（OCF）vs 自由现金流（FCF）</h3>
+      <div id="chart-cashflow" class="chartbox"></div>
+      <p class="note">区分“账面利润”与“真金白银”：若长期 FCF 为负且短债高企，即使账面净资产很低也存在类房企断流风险。</p>
+    </div>
+  </div>
+
+  <div class="tblwrap">
+    {{CASHFLOW_CHECK_TABLE_HTML}}
+  </div>
+  {{LIQUIDATION_TABLE_HTML}}
+
+  <!-- 三、业务视角交互沙盘 + 等现价红线联动 -->
+  <h2>三、自己动手拍预期：业务沙盘与「等现价红线」联动测算</h2>
+  <div class="card simCard" style="margin-top:0">
+    <div class="simHead">
+      <div>
+        <h3 style="margin:0;color:var(--accent)">拖动业务假设，实时看「你的判断值多少钱」</h3>
+        <p class="sub">左侧两个滑块按你的业务判断调节增长兑现度与价格战利润率，右侧两个滑块调节回报率与估值倍数；下方红线图同步联动</p>
+      </div>
+      <button class="btn" id="btn-reset">恢复基准预期</button>
+    </div>
+    <div class="simControls">
+      <div class="ctrl">
+        <label><span>业务增长兑现度（相对基准）</span><b id="lbl-scale">--</b></label>
+        <input type="range" id="sl-scale" min="0.2" max="1.5" step="0.05" value="1.0">
+      </div>
+      <div class="ctrl">
+        <label><span>毛利 / 营业利润率变化</span><b id="lbl-madd">--</b></label>
+        <input type="range" id="sl-madd" min="-0.08" max="0.08" step="0.005" value="0">
+      </div>
+      <div class="ctrl">
+        <label><span>要求回报率（WACC）</span><b id="lbl-wacc">--</b></label>
+        <input type="range" id="sl-wacc" step="0.0025">
+      </div>
+      <div class="ctrl">
+        <label><span>远期退出倍数（EV/EBITDA）</span><b id="lbl-em">--</b></label>
+        <input type="range" id="sl-em" step="0.5">
+      </div>
+    </div>
+    <div class="simBar">
+      <div class="simStat"><div class="sl">你拍的假设对应合理股价</div><div class="sv acc" id="out-price">--</div></div>
+      <div class="simStat"><div class="sl">相对现价（{{CURRENT_PRICE_STR}}）空间</div><div class="sv" id="out-upside">--</div></div>
+      <div class="simStat"><div class="sl">对应前 3 年营收年均增速</div><div class="sv" id="out-3ycagr">--</div></div>
+      <div class="simStat"><div class="sl">按此利润率维持现价需 5Y CAGR</div><div class="sv" id="out-revcagr">--</div></div>
+    </div>
+    <div id="chart-frontier" class="chartbox" style="margin-top:14px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px"></div>
+    <p class="note">等现价红线图：红线右上方 = 兑现即跑赢现价；红线左下方 = 兑现仍撑不起现价；橙色图钉随上方滑块实时移动。</p>
+  </div>
+
+  <!-- 四、核心证伪清单 + 专业金融附录（默认折叠） -->
+  <h2>四、未来 2~4 季度核心证伪触发器</h2>
+  <div class="card">
+    {{FALSIFICATION_HTML}}
+  </div>
+
+  <details class="appendix">
+    <summary>专业估值参数、双终值敏感性矩阵与数据来源索引（投研复核附录）</summary>
+    <div style="margin-top:14px">
+      <h3>1. 企业价值桥接与四维金融反解对照（PGM 永续法 vs EM 退出倍数法）</h3>
+      <p class="sub" style="margin-bottom:8px">
+        模型模式：{{HORIZON_REASON_SUMMARY}} ｜ WACC {{WACC_STR}}（rₑ {{RE_STR}}）｜ 永续增速 g {{TG_STR}} ｜ 退出倍数 {{EM_STR}} ｜
+        零增长稳态价值 SSV {{SSV_STR}}（FGV 成长溢价占比 {{FGV_PCT_STR}}）｜ 隐含股权回报 IRR {{IRR_STR}} ｜ 隐含优势期 MICAP {{MICAP_STR}} ｜ 闭环误差 {{VERIFY_ERR_STR}}
+      </p>
+      <div class="tblwrap" style="margin-top:6px">
+        {{REVERSE_4D_TABLE_HTML}}
+      </div>
+
+      <h3 style="margin-top:18px">2. 隐含 5 年收入 CAGR 敏感性矩阵（剥离 WACC 与终值假设争议）</h3>
+      <div class="grid2" style="margin-top:8px">
+        <div class="tblwrap" style="margin-top:0">
+          <div style="padding:8px 12px;font-weight:600;border-bottom:1px solid var(--line);background:#FAFBFD">PGM 永续法：WACC × 永续增速 g</div>
+          {{PGM_GRID_HTML}}
+        </div>
+        <div class="tblwrap" style="margin-top:0">
+          <div style="padding:8px 12px;font-weight:600;border-bottom:1px solid var(--line);background:#FAFBFD">EM 退出倍数法：WACC × EV/EBITDA</div>
+          {{EM_GRID_HTML}}
+        </div>
+      </div>
+
+      <h3 style="margin-top:18px">3. 数据来源与口径索引</h3>
+      {{SOURCES_HTML}}
+    </div>
+  </details>
+
+  <div class="foot">
+    本报告由 <code>reverse-dcf</code> 技能基于单源真值 JSON 自动生成，所有数值由确定性 Python 引擎与同构 JS 沙盘计算，仅供投研参考，不构成投资建议。
+  </div>
+</div>
+
+<script>
+const RD_DATA = {{EMBEDDED_DATA_JSON}};
+
+(function(){
+  const D = RD_DATA;
+  const meta = D.meta || {};
+  const bridge = D.bridge || {};
+  const vd = D.value_decomposition || {};
+  const asmp = D.assumptions || {};
+  const sr = D.segment_reverse || {};
+  const ac = D.asset_floor_and_cashflow || {};
+  const frontier = D.iso_price_frontier || { points: [], benchmarks: {} };
+
+  const fmtPct = (v, d=1) => (v === null || v === undefined || isNaN(v)) ? 'N/A' : (v * 100).toFixed(d) + '%';
+  const fmtNum = (v, d=1) => (v === null || v === undefined || isNaN(v)) ? 'N/A' : Number(v).toLocaleString('zh-CN', {minimumFractionDigits:d, maximumFractionDigits:d});
+  const valAt = (p, i) => Array.isArray(p) ? Number(p[Math.min(i, p.length - 1)]) : Number(p);
+
+  // --- 同构正向与逆向 JS 核 ---
+  function buildMargins(path5, targetMargin, mode) {
+    const p5 = [0,1,2,3,4].map(i => Number(path5[Math.min(i, path5.length - 1)]));
+    const diff = targetMargin - p5[4];
+    const spread = Math.max(...p5) - Math.min(...p5);
+    const s5 = spread < 0.015 ? p5.map(v => v + diff) : p5.map((v, i) => v + diff * ((i + 1) / 5));
+    return mode === 'ufcf_10y_fade' ? s5.concat([targetMargin,targetMargin,targetMargin,targetMargin,targetMargin]) : s5;
+  }
+
+  function simForward(params) {
+    const mode = meta.horizon_mode;
+    const baseRev = Number(vd.base_revenue);
+    const tax = Number(asmp.tax_rate);
+    const w = params.wacc;
+    const tg = Number(asmp.terminal_growth);
+    const em = params.em;
+    const targetMargin = Number(asmp.target_ebit_margin) + params.marginAdd;
+    const margins = buildMargins(asmp.ebit_margin_path, targetMargin, mode);
+    const segs = asmp.segments || [];
+
+    let g5 = [];
+    if (params.explicitCagr !== null && params.explicitCagr !== undefined) {
+      g5 = [params.explicitCagr, params.explicitCagr, params.explicitCagr, params.explicitCagr, params.explicitCagr];
+    } else if (segs.length > 0) {
+      const rev5 = [0,0,0,0,0];
+      const sc = params.growthScale;
+      segs.forEach(s => {
+        let cur = Number(s.base_revenue);
+        for (let t = 0; t < 5; t++) {
+          const g = valAt(s.growth, t);
+          const ge = g >= 0 ? g * sc : (sc < 1 ? Math.max(-0.45, g * (2 - sc)) : g / Math.max(sc, 1));
+          cur = cur * (1 + Math.max(-0.5, ge));
+          rev5[t] += cur;
+        }
+      });
+      let pr = baseRev;
+      for (let t = 0; t < 5; t++) { g5.push(pr > 0 ? rev5[t] / pr - 1 : 0); pr = rev5[t]; }
+    } else {
+      g5 = [0,1,2,3,4].map(i => valAt(asmp.consensus_growth, i) * params.growthScale);
+    }
+
+    const growths = mode === 'ufcf_10y_fade'
+      ? g5.concat([1,2,3,4,5].map(k => g5[4] + (tg - g5[4]) * (k / 5)))
+      : g5;
+    const H = growths.length;
+
+    let prevRev = baseRev, pvExp = 0, lastUfcf = 0, lastEbitda = 0, y3Rev = baseRev;
+    for (let t = 0; t < H; t++) {
+      const rev = prevRev * (1 + growths[t]);
+      if (t === 2) y3Rev = rev;
+      const dRev = rev - prevRev;
+      const ebit = rev * margins[t];
+      const nopat = ebit * (1 - tax);
+      let daR, capR, nwcR;
+      if (t < 5) {
+        daR = valAt(asmp.da_pct_revenue, t);
+        capR = valAt(asmp.capex_pct_revenue, t);
+        nwcR = valAt(asmp.nwc_pct_revenue, t);
+      } else {
+        const f = (t - 4) / 5;
+        const da4 = valAt(asmp.da_pct_revenue, 4), cap4 = valAt(asmp.capex_pct_revenue, 4), nwc4 = valAt(asmp.nwc_pct_revenue, 4);
+        daR = da4 + (Number(asmp.steady_da_pct) - da4) * f;
+        capR = cap4 + (Number(asmp.steady_capex_pct) - cap4) * f;
+        nwcR = nwc4 + (Number(asmp.steady_nwc_pct) - nwc4) * f;
+      }
+      const da = rev * daR;
+      const ufcf = nopat + da - rev * capR - dRev * nwcR;
+      pvExp += ufcf / Math.pow(1 + w, t + 1);
+      lastUfcf = ufcf;
+      lastEbitda = ebit + da;
+      prevRev = rev;
+    }
+    const dfEnd = Math.pow(1 + w, H);
+    const evPgm = (w > tg + 1e-4) ? (pvExp + (lastUfcf * (1 + tg) / (w - tg)) / dfEnd) : null;
+    const evEm = pvExp + (lastEbitda * em) / dfEnd;
+    const evBlend = (evPgm !== null) ? 0.5 * (evPgm + evEm) : evEm;
+    const eq = evBlend - Number(bridge.net_debt) - Number(bridge.minority);
+    const price = eq / Number(meta.shares) / Number(meta.fx_rate);
+    const cagr3y = (baseRev > 0 && y3Rev > 0) ? Math.pow(y3Rev / baseRev, 1/3) - 1 : 0;
+    return { ev: evBlend, price, cagr3y, targetMargin };
+  }
+
+  function solveImpliedCagrForMargin(params) {
+    const targetEv = Number(bridge.market_ev);
+    const lo = -0.35, hi = 1.20, steps = 60;
+    let prevX = lo, prevV = simForward(Object.assign({}, params, { explicitCagr: lo })).ev - targetEv;
+    let a = null, b = null, fa = null;
+    for (let i = 1; i <= steps; i++) {
+      const x = lo + (hi - lo) * i / steps;
+      const v = simForward(Object.assign({}, params, { explicitCagr: x })).ev - targetEv;
+      if (prevV * v <= 0) { a = prevX; b = x; fa = prevV; break; }
+      prevX = x; prevV = v;
+    }
+    if (a === null) return null;
+    for (let k = 0; k < 55; k++) {
+      const mid = 0.5 * (a + b);
+      const fm = simForward(Object.assign({}, params, { explicitCagr: mid })).ev - targetEv;
+      if (Math.abs(fm) < 1e-6 || Math.abs(b - a) < 1e-7) return mid;
+      if (fa * fm <= 0) b = mid; else { a = mid; fa = fm; }
+    }
+    return 0.5 * (a + b);
+  }
+
+  // --- 图 1：分部营收演进（优先用更符合市场交易逻辑的量价联合剧本，若无则退回纯增速隐含） ---
+  const chartSeg = echarts.init(document.getElementById('chart-segments'));
+  const baseYr = Number(meta.base_year);
+  const pnl3 = D.near3y_pnl_summary || {};
+  const jointSc = pnl3.joint_implied || null;
+  const segList = (jointSc && jointSc.segments && jointSc.segments.length > 0) ? jointSc.segments : (sr.segments || []);
+  const baseProjs = (D.baseline_forward && D.baseline_forward.projections) || [];
+  const impProjs = D.implied_trajectory || [];
+  const xCats = [`${baseYr}(基期)`, `${baseYr+1}E`, `${baseYr+2}E`, `${baseYr+3}E`, `${baseYr+5}E`];
+  const palette = ['#1B4F72', '#2E86C1', '#5DADE2', '#7D6608', '#6C3483'];
+  let segSeries = [];
+  if (segList.length > 0) {
+    segSeries = segList.map((s, idx) => ({
+      name: s.name + '（现价剧本）',
+      type: 'bar',
+      stack: 'implied',
+      barMaxWidth: 38,
+      itemStyle: { color: palette[idx % palette.length] },
+      data: [
+        Number(s.base_revenue.toFixed(1)),
+        Number(s.implied_revenues[0].toFixed(1)),
+        Number(s.implied_revenues[1].toFixed(1)),
+        Number(s.implied_revenues[2].toFixed(1)),
+        Number(s.implied_revenues[4].toFixed(1)),
+      ]
+    }));
+  } else {
+    segSeries = [{
+      name: '主业总营收（现价隐含）',
+      type: 'bar',
+      barMaxWidth: 38,
+      itemStyle: { color: '#1B4F72' },
+      data: [
+        Number(vd.base_revenue.toFixed(1)),
+        impProjs[0] ? Number(impProjs[0].revenue.toFixed(1)) : 0,
+        impProjs[1] ? Number(impProjs[1].revenue.toFixed(1)) : 0,
+        impProjs[2] ? Number(impProjs[2].revenue.toFixed(1)) : 0,
+        impProjs[4] ? Number(impProjs[4].revenue.toFixed(1)) : 0,
+      ]
+    }];
+  }
+  segSeries.push({
+    name: '基准/卖方预期总营收',
+    type: 'line',
+    smooth: false,
+    symbol: 'circle',
+    symbolSize: 7,
+    lineStyle: { width: 2.5, type: 'dashed', color: '#C0392B' },
+    itemStyle: { color: '#C0392B' },
+    data: [
+      Number(vd.base_revenue.toFixed(1)),
+      baseProjs[0] ? Number(baseProjs[0].revenue.toFixed(1)) : 0,
+      baseProjs[1] ? Number(baseProjs[1].revenue.toFixed(1)) : 0,
+      baseProjs[2] ? Number(baseProjs[2].revenue.toFixed(1)) : 0,
+      baseProjs[4] ? Number(baseProjs[4].revenue.toFixed(1)) : 0,
+    ]
+  });
+  chartSeg.setOption({
+    tooltip: { trigger: 'axis' },
+    legend: { bottom: 0, type: 'scroll', textStyle: { fontSize: 11 } },
+    grid: { left: 56, right: 20, top: 24, bottom: 56 },
+    xAxis: { type: 'category', data: xCats, axisLabel: { fontSize: 11.5 } },
+    yAxis: { type: 'value', name: meta.unit || '', nameTextStyle: { fontSize: 11 } },
+    series: segSeries
+  });
+
+  // --- 图 1 右：近 3 年毛利率 & 营业利润率竞争走势 ---
+  const chartMargins = echarts.init(document.getElementById('chart-margins'));
+  const mYears = (pnl3.years || [baseYr+1, baseYr+2, baseYr+3]).map(y => `${y}E`).concat(['稳态(第5年)']);
+  const bl = pnl3.baseline || {};
+  const pmRun = pnl3.pure_margin_implied || null;
+  const toPctArr = (arr, steady) => arr ? arr.map(v => +(v * 100).toFixed(1)).concat([+(steady * 100).toFixed(1)]) : null;
+  const mSeries = [];
+  if (bl.gross_margin) {
+    mSeries.push({ name: '基准毛利率', type: 'line', symbol: 'circle', symbolSize: 7, lineStyle: { width: 2.5, color: '#1B4F72' }, itemStyle: { color: '#1B4F72' }, data: toPctArr(bl.gross_margin, bl.steady_gross_margin) });
+  }
+  if (jointSc && jointSc.y1_y3_gross_margin) {
+    mSeries.push({ name: '现价联合剧本毛利率', type: 'line', symbol: 'diamond', symbolSize: 7, lineStyle: { width: 2.2, type: 'dashed', color: '#2E86C1' }, itemStyle: { color: '#2E86C1' }, data: toPctArr(jointSc.y1_y3_gross_margin, jointSc.steady_gross_margin) });
+  }
+  if (bl.ebit_margin) {
+    mSeries.push({ name: '基准营业利润率', type: 'line', symbol: 'circle', symbolSize: 7, lineStyle: { width: 2.5, color: '#1E8449' }, itemStyle: { color: '#1E8449' }, data: toPctArr(bl.ebit_margin, bl.steady_ebit_margin) });
+  }
+  if (jointSc && jointSc.y1_y3_ebit_margin) {
+    mSeries.push({ name: '现价联合剧本营业利润率', type: 'line', symbol: 'diamond', symbolSize: 7, lineStyle: { width: 2.2, type: 'dashed', color: '#D35400' }, itemStyle: { color: '#D35400' }, data: toPctArr(jointSc.y1_y3_ebit_margin, jointSc.steady_ebit_margin) });
+  }
+  if (pmRun && pmRun.ebit_margin) {
+    mSeries.push({ name: '纯价格战底线营业利润率', type: 'line', symbol: 'none', lineStyle: { width: 1.8, type: 'dotted', color: '#C0392B' }, itemStyle: { color: '#C0392B' }, data: toPctArr(pmRun.ebit_margin, pmRun.steady_ebit_margin) });
+  }
+  chartMargins.setOption({
+    tooltip: { trigger: 'axis', valueFormatter: v => (v === null || v === undefined) ? 'N/A' : v + '%' },
+    legend: { bottom: 0, type: 'scroll', textStyle: { fontSize: 11 } },
+    grid: { left: 48, right: 20, top: 24, bottom: 56 },
+    xAxis: { type: 'category', data: mYears, axisLabel: { fontSize: 11.5 } },
+    yAxis: { type: 'value', name: '%', scale: true, axisLabel: { formatter: '{value}%', fontSize: 11 } },
+    series: mSeries
+  });
+
+  // --- 图 2：单线等现价红线图 ---
+  const chartFrontier = echarts.init(document.getElementById('chart-frontier'));
+  const lineBlend = (frontier.points || []).filter(p => p.cagr_blend !== null)
+    .map(p => [+(p.target_ebit_margin * 100).toFixed(2), +(p.cagr_blend * 100).toFixed(2)]);
+  const bms = frontier.benchmarks || {};
+  const bmColors = { historical_5y: '#6C3483', consensus: '#1B4F72', bull_case: '#1E8449', bear_case: '#7F8C8D' };
+  const bmSeries = Object.keys(bms).filter(k => bms[k] && bms[k].cagr !== undefined && bms[k].ebit_margin !== undefined).map(k => ({
+    name: bms[k].label || k,
+    type: 'scatter',
+    symbolSize: 12,
+    itemStyle: { color: bmColors[k] || '#444', borderColor: '#fff', borderWidth: 2 },
+    label: { show: true, position: 'top', formatter: bms[k].label || k, fontSize: 11, fontWeight: 600, color: bmColors[k] || '#333' },
+    data: [[+(bms[k].ebit_margin * 100).toFixed(2), +(bms[k].cagr * 100).toFixed(2)]]
+  }));
+
+  function renderFrontier(pinPt) {
+    const pinSeries = pinPt ? [{
+      name: '当前沙盘位置',
+      type: 'scatter',
+      symbol: 'pin',
+      symbolSize: 32,
+      z: 20,
+      itemStyle: { color: '#D35400' },
+      data: [[+(pinPt.margin * 100).toFixed(2), +(pinPt.cagr * 100).toFixed(2)]]
+    }] : [];
+    chartFrontier.setOption({
+      tooltip: { trigger: 'item', formatter: p => `${p.seriesName}<br/>稳态营业利润率: <b>${p.value[0]}%</b><br/>5Y 收入年化增速: <b>${p.value[1]}%</b>` },
+      legend: { bottom: 0, type: 'scroll', textStyle: { fontSize: 11 } },
+      grid: { left: 54, right: 20, top: 24, bottom: 56 },
+      xAxis: { type: 'value', name: '稳态营业利润率 (%)', nameLocation: 'middle', nameGap: 24, scale: true, axisLabel: { fontSize: 11 } },
+      yAxis: { type: 'value', name: '5Y 收入 CAGR (%)', scale: true, axisLabel: { fontSize: 11 } },
+      series: [
+        { name: '现价红线（等于当前股价）', type: 'line', smooth: true, symbol: 'circle', symbolSize: 5, lineStyle: { width: 3, color: '#C0392B' }, itemStyle: { color: '#C0392B' }, data: lineBlend },
+        ...bmSeries,
+        ...pinSeries
+      ]
+    }, true);
+  }
+
+  // --- 图 3 左：每股实在底价安全垫 ---
+  const chartFloors = echarts.init(document.getElementById('chart-floors'));
+  const fl = ac.floors_per_share || {};
+  const floorItems = [
+    { name: '当前股价', val: fl.current_price, color: '#1B4F72' },
+    { name: '账面净资产\n(BVPS)', val: fl.bvps, color: '#7F8C8D' },
+    { name: '挤水分\n清算底价', val: fl.liquidation_floor_ps, color: '#2E86C1' },
+    { name: '纯净现金\n底价', val: fl.pure_net_cash_ps, color: '#1E8449' },
+  ].filter(x => x.val !== null && x.val !== undefined);
+  chartFloors.setOption({
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+    grid: { left: 52, right: 20, top: 28, bottom: 48 },
+    xAxis: { type: 'category', data: floorItems.map(x => x.name), axisLabel: { fontSize: 11.5, interval: 0 } },
+    yAxis: { type: 'value', name: meta.price_currency || '', nameTextStyle: { fontSize: 11 } },
+    series: [{
+      type: 'bar',
+      barMaxWidth: 44,
+      label: { show: true, position: 'top', formatter: p => fmtNum(p.value, 2), fontSize: 12, fontWeight: 700 },
+      data: floorItems.map(x => ({ value: x.val, itemStyle: { color: x.val < 0 ? '#C0392B' : x.color } }))
+    }]
+  });
+
+  // --- 图 3 右：历史 OCF vs FCF 造血趋势 ---
+  const chartCf = echarts.init(document.getElementById('chart-cashflow'));
+  const fcfHist = ac.fcf_history || [];
+  if (fcfHist.length > 0) {
+    chartCf.setOption({
+      tooltip: { trigger: 'axis' },
+      legend: { bottom: 0, textStyle: { fontSize: 11 } },
+      grid: { left: 56, right: 20, top: 28, bottom: 48 },
+      xAxis: { type: 'category', data: fcfHist.map(x => String(x.year)) },
+      yAxis: { type: 'value', name: meta.unit || '', nameTextStyle: { fontSize: 11 } },
+      series: [
+        { name: '经营现金流 OCF', type: 'bar', barMaxWidth: 26, itemStyle: { color: '#2E86C1' }, data: fcfHist.map(x => x.ocf) },
+        { name: '资本开支 CapEx', type: 'bar', barMaxWidth: 26, itemStyle: { color: '#D5D8DC' }, data: fcfHist.map(x => x.capex) },
+        { name: '自由现金流 FCF', type: 'line', smooth: false, symbol: 'circle', symbolSize: 7, lineStyle: { width: 2.5, color: '#1E8449' }, itemStyle: { color: '#1E8449' }, data: fcfHist.map(x => x.fcf) }
+      ]
+    });
+  } else {
+    chartCf.setOption({ title: { text: '待补充近3年 OCF / CapEx 历史数据', left: 'center', top: 'middle', textStyle: { color: '#858E9B', fontSize: 13 } } });
+  }
+
+  // --- 交互沙盘 ---
+  const initState = {
+    growthScale: 1.0,
+    marginAdd: 0.0,
+    wacc: Number(bridge.wacc),
+    em: Number(asmp.exit_multiple),
+  };
+  let cur = Object.assign({}, initState);
+
+  const slScale = document.getElementById('sl-scale');
+  const slMadd = document.getElementById('sl-madd');
+  const slWacc = document.getElementById('sl-wacc');
+  const slEm = document.getElementById('sl-em');
+
+  slWacc.min = Math.max(0.04, +(initState.wacc - 0.03).toFixed(4));
+  slWacc.max = +(initState.wacc + 0.03).toFixed(4);
+  slEm.min = Math.max(3.0, +(initState.em - 6.0).toFixed(1));
+  slEm.max = +(initState.em + 6.0).toFixed(1);
+
+  function syncInputs() {
+    slScale.value = cur.growthScale;
+    slMadd.value = cur.marginAdd;
+    slWacc.value = cur.wacc;
+    slEm.value = cur.em;
+  }
+
+  function updateSim() {
+    document.getElementById('lbl-scale').textContent = Math.round(cur.growthScale * 100) + '%';
+    const ma = cur.marginAdd * 100;
+    document.getElementById('lbl-madd').textContent = (ma >= 0 ? '+' : '') + ma.toFixed(1) + ' pct';
+    document.getElementById('lbl-wacc').textContent = fmtPct(cur.wacc, 2);
+    document.getElementById('lbl-em').textContent = cur.em.toFixed(1) + 'x';
+
+    const fwd = simForward(cur);
+    const curP = Number(meta.current_price);
+    const upside = (fwd.price / curP - 1) * 100;
+
+    document.getElementById('out-price').textContent = fmtNum(fwd.price, 2) + ' ' + (meta.price_currency || '');
+    const upEl = document.getElementById('out-upside');
+    upEl.textContent = (upside >= 0 ? '+' : '') + upside.toFixed(1) + '%';
+    upEl.className = 'sv ' + (upside >= 15 ? 'down' : (upside <= -15 ? 'up' : 'acc'));
+    document.getElementById('out-3ycagr').textContent = fmtPct(fwd.cagr3y, 1);
+
+    const revCagr = solveImpliedCagrForMargin(cur);
+    document.getElementById('out-revcagr').textContent = revCagr === null ? '超出区间' : fmtPct(revCagr, 1);
+    renderFrontier(revCagr === null ? null : { margin: fwd.targetMargin, cagr: revCagr });
+  }
+
+  slScale.addEventListener('input', e => { cur.growthScale = Number(e.target.value); updateSim(); });
+  slMadd.addEventListener('input', e => { cur.marginAdd = Number(e.target.value); updateSim(); });
+  slWacc.addEventListener('input', e => { cur.wacc = Number(e.target.value); updateSim(); });
+  slEm.addEventListener('input', e => { cur.em = Number(e.target.value); updateSim(); });
+  document.getElementById('btn-reset').addEventListener('click', () => { cur = Object.assign({}, initState); syncInputs(); updateSim(); });
+
+  syncInputs();
+  updateSim();
+
+  window.addEventListener('resize', () => {
+    chartSeg.resize(); chartMargins.resize(); chartFrontier.resize(); chartFloors.resize(); chartCf.resize();
+  });
+})();
+</script>
+</body>
+</html>
