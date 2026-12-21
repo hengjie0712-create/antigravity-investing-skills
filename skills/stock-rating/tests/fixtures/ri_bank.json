@@ -1,0 +1,73 @@
+{
+  "schema_version": "4.0",
+  "code": "600999.SH",
+  "name": "示例股份银行",
+  "archetype": "financials",
+  "valuation_method": "residual_income",
+  "currency": "CNY",
+  "price_currency": "CNY",
+  "unit": "亿元",
+  "fx_rate": 1.0,
+  "base_year": 2025,
+  "horizon": 5,
+  "price_date": "2026-12-21",
+  "current_price": 35.0,
+  "shares": 25.0,
+  "rf": 0.022,
+  "erp": 0.06,
+  "beta": 0.95,
+  "size_premium": 0.0,
+  "specific_premium": 0.0,
+  "financials_model": {
+    "sub_sector": "bank",
+    "mode": "bottom_up",
+    "opening_bv": 1000.0,
+    "interest_earning_assets": [15000.0, 16000.0, 17000.0, 18000.0, 19000.0],
+    "nim": [0.0175, 0.0170, 0.0168, 0.0168, 0.0168],
+    "non_interest_ratio": [0.32, 0.33, 0.34, 0.34, 0.35],
+    "cost_to_income": [0.32, 0.315, 0.31, 0.31, 0.31],
+    "credit_cost": [0.008, 0.0078, 0.0075, 0.0075, 0.0075],
+    "tax_rate": [0.16, 0.16, 0.16, 0.16, 0.16],
+    "payout_ratio": [0.30, 0.30, 0.32, 0.32, 0.35],
+    "terminal_roe": 0.115,
+    "terminal_growth": 0.03,
+    "exit_pb": 0.95,
+    "rationale": "净息差企稳叠加零售信用成本改善，ROE维持11%以上",
+    "source_ids": ["S1", "S2"],
+    "deep_dive": {
+      "business_essence": "银行以低成本存款与财富管理客户生态为核心护城河，利差与信用成本共同决定可持续ROE。",
+      "competitors": [{"name": "同行银行A", "positioning": "零售强行", "edge": "负债成本低"}],
+      "forward_judgments": ["NIM降幅收敛", "拨备覆盖率维持高位"]
+    }
+  },
+  "scenarios": [
+    {"name": "悲观情景", "weight": 0.25, "overrides": {"exit_pb": 0.75, "terminal_roe": 0.095}},
+    {"name": "基准情景", "weight": 0.50, "overrides": {}},
+    {"name": "乐观情景", "weight": 0.25, "overrides": {"exit_pb": 1.15, "terminal_roe": 0.13}}
+  ],
+  "consensus": {
+    "source": "模拟一致预期",
+    "years": [{"year": 2026, "revenue": 380.0, "attributable_net_income": 120.0, "basis_alignment": "same"}],
+    "broker_forecasts": [
+      {"broker": "券商A", "date": "2026-12-01", "rating": "买入", "target_price": 42.0, "thesis": "息差拐点"}
+    ]
+  },
+  "variant_perception": {
+    "market_implied_summary": "市场担忧房地产与按揭风险持续侵蚀净资产收益率，压低银行板块估值至破净区间。",
+    "key_disagreements": [
+      {
+        "assumption": "信用成本中枢与净息差底部",
+        "why_market_wrong": "零售高收益贷款占比提升且风险处置进入尾声。",
+        "falsifier": "不良生成率反弹超过1.5%",
+        "catalyst_date": "2027-04-28",
+        "source_ids": ["S1"]
+      }
+    ]
+  },
+  "sources": [
+    {"id": "S1", "title": "银行2025年报", "category": "公告/财报", "url": "https://example.com/b1"},
+    {"id": "S2", "title": "金监总局行业数据", "category": "行业数据", "url": "https://example.com/b2"},
+    {"id": "S3", "title": "同业银行A财报", "category": "竞品/同业", "url": "https://example.com/b3"},
+    {"id": "S4", "title": "银行业深度研报", "category": "机构研报", "url": "https://example.com/b4"}
+  ]
+}

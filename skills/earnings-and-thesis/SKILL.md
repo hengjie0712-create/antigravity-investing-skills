@@ -10,7 +10,7 @@ description: A/H-share earnings preview, post-earnings review (业绩预告/快�
 > **⚠️ 文件写权限铁律（防状态污染）**：
 > - **对 `stock-rating` 核心资产严格只读**：读取 `01_公司研究/<公司名>/数字底稿.md`、`_data/model.json`、`评级快照_*.md` 作为基线锚点。
 > - **默认写入落点**：新建 `<公司名>/财报跟踪_<期别或KD复盘>_<YYYY-MM-DD>.md`（如 `财报跟踪_2026Q4前瞻_2026-12-21.md`、`财报跟踪_2026Q3点评_2026-10-28.md`、`财报跟踪_KD复盘_2026-12-21.md`）；仅在确认 `notes.md` 非其他流程状态文件时可追加带日期日志；**`key-driver.md` 仅在用户明确要求更新时才允许编辑**。
-> - **绝对禁止修改**：`_data/model.json`、官方 DCF 目标价、康曼德三维评级（`S/A/B/C × 1-5 × K/M/D`）。**一旦业绩或新事实触发模型更新（`model-update`）或评级/作废红线，必须输出 [references/thesis-tracking-template.md](./references/thesis-tracking-template.md) 第四节的「交回 `stock-rating` 重评触发单」交回 `stock-rating` 执行！**
+> - **绝对禁止修改**：`_data/model.json`、官方 DCF 目标价、三维股票评级（`S/A/B/C × 1-5 × K/M/D`）。**一旦业绩或新事实触发模型更新（`model-update`）或评级/作废红线，必须输出 [references/thesis-tracking-template.md](./references/thesis-tracking-template.md) 第四节的「交回 `stock-rating` 重评触发单」交回 `stock-rating` 执行！**
 
 ## 配套参考
 

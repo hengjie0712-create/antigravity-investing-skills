@@ -1068,12 +1068,18 @@ def build_rigor_badge_html(R: Dict[str, Any]) -> str:
     score = int(rigor.get("score", 0))
     max_s = int(rigor.get("max_score", 6))
     checks = rigor.get("checks") or []
-    r1_ok = checks[0].get("pass", False) if len(checks) >= 1 else True
-    r2_ok = checks[1].get("pass", False) if len(checks) >= 2 else True
-    r6_ok = checks[5].get("pass", False) if len(checks) >= 6 else True
-    if score >= 5 and r1_ok and r2_ok and r6_ok:
+    by_id = {c.get("id"): bool(c.get("pass", False)) for c in checks if isinstance(c, dict)}
+    core_ok = by_id.get("R1", False) and by_id.get("R2", False) and by_id.get("R6", False)
+    if max_s >= 8:
+        is_inst = core_ok and by_id.get("R7", False) and by_id.get("R8", False) and score >= 7
+    elif max_s == 7:
+        is_inst = core_ok and by_id.get("R7", False) and score >= 6
+    else:
+        is_inst = core_ok and score >= 5
+    pass_ratio = score / max_s if max_s > 0 else 0.0
+    if is_inst:
         b_cls, short_g = "b-ok", "机构级"
-    elif score >= 3:
+    elif pass_ratio >= 0.55:
         b_cls, short_g = "b-warn", "进阶"
     else:
         b_cls, short_g = "b-no", "粗略版"
@@ -1162,13 +1168,18 @@ def build_business_drivers_html(M: Dict[str, Any], R: Dict[str, Any]) -> str:
     unit = M.get("unit", f"百万{rep_ccy}")
     p_ccy = M.get("price_currency", rep_ccy)
 
-    # ---- 分支 A：金融剩余收益（residual_income） ----
+    # ---- 分支 A：金融剩余收益（residual_income）—— E5 兼容键名 + E8 单容器深拆标签栏 ----
     if vm == "residual_income":
         fin = R.get("financials") or {}
         f_projs = fin.get("projections_detail") or projs
-        blocks: List[str] = []
+        overview_blocks: List[str] = []
         if f_projs:
-            has_bu = any(p.get("ppop") is not None or p.get("nii") is not None for p in f_projs)
+            has_bu = any(
+                p.get("ppop") is not None
+                or p.get("nii") is not None
+                or p.get("net_interest_income") is not None
+                for p in f_projs
+            )
             ths = ["<th>预测年份</th>"]
             if has_bu:
                 ths.extend(['<th class="num">净利息收入</th>', '<th class="num">营业收入</th>', '<th class="num">PPOP</th>', '<th class="num">信用减值</th>'])
@@ -1181,8 +1192,11 @@ def build_business_drivers_html(M: Dict[str, Any], R: Dict[str, Any]) -> str:
                 yr_lbl = f"{yr}E(t=0)" if p.get("disc_t") == 0 else f"{yr}E"
                 tds = [f"<td><b>{esc_plain(yr_lbl)}</b></td>"]
                 if has_bu:
-                    for fk in ("nii", "revenue", "ppop", "provision"):
-                        fv = _sfloat(p.get(fk))
+                    for fk, alt_k in (("net_interest_income", "nii"), ("revenue", None), ("ppop", None), ("provision_expense", "provision")):
+                        raw_fv = p.get(fk)
+                        if raw_fv is None and alt_k:
+                            raw_fv = p.get(alt_k)
+                        fv = _sfloat(raw_fv)
                         tds.append(f'<td class="num">{(f"{fv:,.1f}" if fv is not None else "—")}</td>')
                 else:
                     obv = _sfloat(p.get("opening_bv"))
@@ -1203,8 +1217,8 @@ def build_business_drivers_html(M: Dict[str, Any], R: Dict[str, Any]) -> str:
             fm = M.get("financials_model") or {}
             rat_txt = fm.get("rationale") or ""
             rat_p = f'<p class="note" style="padding:8px 14px;margin:0;border-top:1px solid var(--line)"><b>核心假设依据：</b>{esc_plain(rat_txt)}</p>' if rat_txt else ""
-            blocks.append(
-                '<div class="tblwrap" style="margin-top:18px">'
+            overview_blocks.append(
+                '<div class="tblwrap">'
                 f'<div style="padding:10px 14px;font-weight:600;background:#F7F8FA;border-bottom:1px solid var(--line)">'
                 f'金融核心驱动、权益滚动与剩余收益预测（单位：{esc_plain(unit)}）</div>'
                 f'<div class="scroll-x"><table><thead><tr>{"".join(ths)}</tr></thead><tbody>'
@@ -1212,8 +1226,42 @@ def build_business_drivers_html(M: Dict[str, Any], R: Dict[str, Any]) -> str:
             )
         cb = _render_consensus_block(cons, ytd, unit)
         if cb:
-            blocks.append(cb)
-        return "\n".join(blocks)
+            overview_blocks.append(cb)
+
+        tabs_ri: List[str] = ['<button type="button" class="dd-tab is-active" data-tab="ri-ov">业务总览</button>']
+        panes_ri: List[str] = [f'<div class="dd-pane is-active" data-pane="ri-ov">{"".join(overview_blocks)}</div>']
+        fm_cfg = M.get("financials_model") or {}
+        if isinstance(fm_cfg.get("deep_dive"), dict) and fm_cfg.get("deep_dive"):
+            dd_h = _build_single_segment_deep_dive_html(
+                M, R,
+                {"name": fm_cfg.get("sub_sector", "金融核心业务"), "deep_dive": fm_cfg["deep_dive"]},
+                {}, unit,
+            )
+            tabs_ri.append('<button type="button" class="dd-tab" data-tab="ri-dd">行业/同业深拆</button>')
+            panes_ri.append(f'<div class="dd-pane" data-pane="ri-dd">{dd_h}</div>')
+        for idx_sec, sec in enumerate(fm_cfg.get("sectors") or []):
+            if isinstance(sec, dict) and isinstance(sec.get("deep_dive"), dict) and sec.get("deep_dive"):
+                s_nm = str(sec.get("name") or f"板块{idx_sec + 1}")
+                dd_s = _build_single_segment_deep_dive_html(
+                    M, R,
+                    {"name": s_nm, "deep_dive": sec["deep_dive"]},
+                    {}, unit,
+                )
+                tid = f"ri-sec-{idx_sec}"
+                tabs_ri.append(f'<button type="button" class="dd-tab" data-tab="{tid}">{esc_plain(s_nm[:10])}</button>')
+                panes_ri.append(f'<div class="dd-pane" data-pane="{tid}">{dd_s}</div>')
+        bk_ri = _render_broker_forecasts_html(M, p_ccy)
+        if bk_ri:
+            tabs_ri.append('<button type="button" class="dd-tab" data-tab="ri-bk">卖方预期</button>')
+            panes_ri.append(f'<div class="dd-pane" data-pane="ri-bk">{bk_ri}</div>')
+        if len(tabs_ri) == 1:
+            return "\n".join(overview_blocks)
+        return (
+            '<div class="biz-panel-wrap">'
+            '<div class="biz-panel-head"><span class="biz-panel-title">金融驱动与业务深拆（点击标签切换）</span>'
+            f'<div class="dd-tabs">{"".join(tabs_ri)}</div></div>'
+            f'{"".join(panes_ri)}</div>'
+        )
 
     # ---- 分支 B：创新药研发管线（rnpv）—— 紧凑单容器标签切换 ----
     if vm == "rnpv":
@@ -1423,7 +1471,33 @@ def build_business_drivers_html(M: Dict[str, Any], R: Dict[str, Any]) -> str:
         cb = _render_consensus_block(cons, ytd, unit)
         if cb:
             blocks.append(cb)
-        return "\n".join(blocks)
+        # E8: SOTP 单容器标签切换（资产总览 + 逐分部 deep_dive + 卖方预期）
+        m_parts_all = (M.get("sotp_model") or {}).get("parts") or []
+        tabs_s: List[str] = ['<button type="button" class="dd-tab is-active" data-tab="sotp-ov">资产总览与桥接</button>']
+        panes_s: List[str] = [f'<div class="dd-pane is-active" data-pane="sotp-ov">{"".join(blocks)}</div>']
+        for idx_p, mp in enumerate(m_parts_all):
+            if isinstance(mp, dict) and isinstance(mp.get("deep_dive"), dict) and mp.get("deep_dive"):
+                pnm = str(mp.get("name") or f"分部{idx_p + 1}")
+                dd_p = _build_single_segment_deep_dive_html(
+                    M, R,
+                    {"name": pnm, "deep_dive": mp["deep_dive"]},
+                    {}, unit,
+                )
+                tid = f"sotp-p-{idx_p}"
+                tabs_s.append(f'<button type="button" class="dd-tab" data-tab="{tid}">{esc_plain(pnm[:10])}</button>')
+                panes_s.append(f'<div class="dd-pane" data-pane="{tid}">{dd_p}</div>')
+        bk_s = _render_broker_forecasts_html(M, p_ccy)
+        if bk_s:
+            tabs_s.append('<button type="button" class="dd-tab" data-tab="sotp-bk">卖方预期</button>')
+            panes_s.append(f'<div class="dd-pane" data-pane="sotp-bk">{bk_s}</div>')
+        if len(tabs_s) == 1:
+            return "\n".join(blocks)
+        return (
+            '<div class="biz-panel-wrap">'
+            '<div class="biz-panel-head"><span class="biz-panel-title">分部 SOTP/RNAV 拆解与深拆（点击标签切换）</span>'
+            f'<div class="dd-tabs">{"".join(tabs_s)}</div></div>'
+            f'{"".join(panes_s)}</div>'
+        )
 
     # ---- 分支 D：标准 DCF —— 单容器紧凑标签切换（默认仅展开「业务概览」，移除冗余多年预测大表） ----
     seg_projs = base.get("segment_projections")
@@ -1555,6 +1629,8 @@ def _build_reverse_dcf_card_html(
     p_ccy: str,
 ) -> str:
     """将 reverse_dcf_brief.json / reverse_dcf_result.json 渲染为业务视角简明卡片。"""
+    if rev_dcf.get("skipped") or str(rev_dcf.get("model_type") or "").lower() == "skipped":
+        return ""
     brief = rev_dcf.get("brief_summary") or {}
     bridge = rev_dcf.get("bridge") or {}
     ac = rev_dcf.get("asset_floor_and_cashflow") or {}
@@ -1643,8 +1719,19 @@ def _build_reverse_dcf_card_html(
                 elif b_rates:
                     b_g = sum(b_rates) / len(b_rates)
             if i_g is None and isinstance(s.get("implied_growth_y1_y3"), list) and s["implied_growth_y1_y3"]:
-                vals = [float(x) for x in s["implied_growth_y1_y3"] if x is not None]
-                i_g = sum(vals) / len(vals) if vals else None
+                i_rates = [float(x) for x in s["implied_growth_y1_y3"][:3] if x is not None]
+                i_out = _sfloat(s.get("implied_outer_cagr"), _sfloat(s.get("baseline_outer_cagr")))
+                if i_out is not None and len(i_rates) == 3:
+                    prod_i = 1.0
+                    for r_v in i_rates:
+                        prod_i *= (1.0 + r_v)
+                    prod_i *= (1.0 + i_out) ** 2
+                    i_g = (prod_i ** (1.0 / 5.0) - 1.0) if prod_i > 0 else -1.0
+                elif i_rates:
+                    prod_i = 1.0
+                    for r_v in i_rates:
+                        prod_i *= (1.0 + r_v)
+                    i_g = (prod_i ** (1.0 / len(i_rates)) - 1.0) if prod_i > 0 else -1.0
             shr_s = f"{shr:.1f}%" if shr is not None else "—"
             bg_s = f"{b_g*100:+.1f}%" if b_g is not None else "—"
             ig_s = f"{i_g*100:+.1f}%" if i_g is not None else "超区间"
@@ -1675,9 +1762,9 @@ def _build_reverse_dcf_card_html(
             '<div class="scroll-x"><table style="font-size:12px"><thead><tr>'
             '<th>剧本</th><th class="num">收入增速</th><th class="num">营业利润率</th>'
             '</tr></thead><tbody>'
-            f'<tr><td><b>模型基准</b></td><td class="num">{_fmt_arr(bl.get("y1_y3_growth"))}</td><td class="num">{_fmt_arr(bl.get("y1_y3_ebit_margin"))}</td></tr>'
-            f'<tr><td><b>量价联合隐含</b></td><td class="num">{_fmt_arr(jt.get("y1_y3_growth"))}</td><td class="num">{_fmt_arr(jt.get("y1_y3_ebit_margin"))}</td></tr>'
-            f'<tr><td><b>纯价格战底线</b></td><td class="num">{_fmt_arr(bl.get("y1_y3_growth"))}</td><td class="num">{_fmt_arr(pw.get("y1_y3_ebit_margin"))}</td></tr>'
+            f'<tr><td><b>模型基准</b></td><td class="num">{_fmt_arr(bl.get("growth", bl.get("y1_y3_growth")))}</td><td class="num">{_fmt_arr(bl.get("ebit_margin", bl.get("y1_y3_ebit_margin")))}</td></tr>'
+            f'<tr><td><b>量价联合隐含</b></td><td class="num">{_fmt_arr(jt.get("growth", jt.get("y1_y3_growth")))}</td><td class="num">{_fmt_arr(jt.get("ebit_margin", jt.get("y1_y3_ebit_margin")))}</td></tr>'
+            f'<tr><td><b>纯价格战底线</b></td><td class="num">{_fmt_arr(bl.get("growth", bl.get("y1_y3_growth")))}</td><td class="num">{_fmt_arr(pw.get("ebit_margin", pw.get("y1_y3_ebit_margin")))}</td></tr>'
             '</tbody></table></div></div>'
         )
 
@@ -1956,8 +2043,9 @@ def build_dcf_v2_meta_html(
         blocks.append(vp_card)
 
     # v3.5.2: L0 建模扎实度自检 & 研究信息源深度卡片已迁至页面最底部折叠按钮（build_diagnostics_drawer_html）
+    # E7: 若第四节已渲染 SOTP 交叉验证 Tab（vm == "dcf" 且 sotp_cross_check 存在），不再在第五节重复渲染
     scc = R.get("sotp_cross_check")
-    if isinstance(scc, dict) and scc.get("parts"):
+    if vm != "dcf" and isinstance(scc, dict) and scc.get("parts"):
         p_ccy = str(M.get("price_currency") or M.get("currency") or "CNY")
         imp_c = scc.get("implied_core") or {}
         imp_html = ""
@@ -2216,7 +2304,21 @@ def build_chart_js(
             }
         )
 
+    # v4.0: 同业 P25–P75 区间带 markArea（仅作边界，绝不与 DCF 加权）
+    comps_band = R.get("comps_band") or {}
+    sc_mark_area: List[Any] = []
+    if isinstance(comps_band, dict) and comps_band.get("implied_vps_p25") is not None and comps_band.get("implied_vps_p75") is not None:
+        cp25 = round(float(comps_band["implied_vps_p25"]), 2)
+        cp75 = round(float(comps_band["implied_vps_p75"]), 2)
+        if cp75 > cp25 and cp75 > 0:
+            sc_mark_area.append([
+                {"name": f"同业 P25–P75 ({cp25:.1f}–{cp75:.1f})", "xAxis": max(0.0, cp25), "itemStyle": {"color": "rgba(46,134,171,0.10)"}, "label": {"color": "#1F4E79", "fontSize": 10, "position": "insideTop"}},
+                {"xAxis": cp75},
+            ])
+
     all_sc_vals = [x for x in (sc_pgm + sc_em + sc_mid + [a["xAxis"] for a in anchors]) if x is not None]
+    if sc_mark_area:
+        all_sc_vals.append(float(sc_mark_area[0][1]["xAxis"]))
     sc_xmax = round(max(all_sc_vals) * 1.18, 1) if (all_sc_vals and max(all_sc_vals) > 0) else 100
     m1_lbl = meta["m1_name"]
     m2_lbl = meta["m2_name"]
@@ -2361,6 +2463,7 @@ def build_chart_js(
             "em": sc_em,
             "mid": sc_mid,
             "anchors": anchors,
+            "markArea": sc_mark_area,
             "xmax": sc_xmax,
         },
         "kline": {
@@ -2434,7 +2537,8 @@ def build_chart_js(
         "        { name: D.m1Label, type: 'bar', barGap: '15%', itemStyle: { color: '#5B8FB9', borderRadius: [0,4,4,0] }, label: { show: true, position: 'right', formatter: '{c}', fontSize: 11 }, data: D.scenarios.pgm },",
         "        { name: D.m2Label, type: 'bar', itemStyle: { color: '#1F4E79', borderRadius: [0,4,4,0] }, label: { show: true, position: 'right', formatter: '{c}', fontSize: 11 }, data: D.scenarios.em },",
         "        { name: '情景中枢 (双方法均值)', type: 'bar', itemStyle: { color: '#2E86AB', borderRadius: [0,4,4,0] }, label: { show: true, position: 'right', formatter: '{c}', fontWeight: 'bold', fontSize: 11 }, data: D.scenarios.mid,",
-        "          markLine: { symbol: 'none', label: { fontSize: 11, fontWeight: 'bold' }, data: D.scenarios.anchors } }",
+        "          markLine: { symbol: 'none', label: { fontSize: 11, fontWeight: 'bold' }, data: D.scenarios.anchors },",
+        "          markArea: { silent: true, data: D.scenarios.markArea || [] } }",
         "      ]",
         "    });",
         "    refits.push(function () { cScen.setOption({ grid: { bottom: fitLegend(elScen, scLegend, 11, 28, 300) } }); cScen.resize(); });",
@@ -2595,7 +2699,20 @@ def render_html(
     shares = float(M["shares"])
 
     weighted = R.get("weighted")
-    if weighted:
+    fva = R.get("fair_value_anchor") if isinstance(R.get("fair_value_anchor"), dict) else None
+    raw_sv = str(R.get("schema_version") or M.get("schema_version") or "1.0").strip().lstrip("vV")
+    sv_major = int(raw_sv.split(".")[0]) if raw_sv.split(".")[0].isdigit() else 1
+    use_v4_anchor = bool(sv_major >= 4 and fva and fva.get("value") is not None)
+    anchor_badge_note = ""
+    if use_v4_anchor:
+        dcf_mid = float(fva["value"])
+        dcf_pgm = float(weighted["weighted_pgm"]) if weighted else float(R["base"]["pgm"]["value_per_share"])
+        dcf_em = float(weighted["weighted_em"]) if weighted else float(R["base"]["em"]["value_per_share"])
+        dev_obj = fva.get("deviation_vs_anchor") or {"deviation_pct": round((cur_px - dcf_mid) / dcf_mid * 100.0, 2) if dcf_mid > 0 else None, "signal": "主估值锚"}
+        upside = fva.get("upside_vs_current_pct")
+        if fva.get("switched"):
+            anchor_badge_note = f"（已切回主估值 M1：{fva.get('anchor_source')}）"
+    elif weighted:
         dcf_mid = float(weighted["weighted_mid"])
         dcf_pgm = float(weighted["weighted_pgm"])
         dcf_em = float(weighted["weighted_em"])
@@ -2751,6 +2868,13 @@ def render_html(
     )
 
     fx_note_def = f"1 {p_ccy} = {fx_rate} {rep_ccy}" if p_ccy != rep_ccy else f"同币种（{rep_ccy}，汇率 1.0）"
+    gov_sum = R.get("governance_summary") if isinstance(R.get("governance_summary"), dict) else None
+    if gov_sum:
+        hc_pct = float(gov_sum.get("effective_cash_haircut_pct") or 0.0) * 100.0
+        veto_note_html += f' ｜ <span class="badge b-info">治理 {gov_sum.get("total_score")}/16 · 净现金折价 {hc_pct:.0f}%</span>'
+    fade_chk = R.get("terminal_fade_check") if isinstance(R.get("terminal_fade_check"), dict) else None
+    if fade_chk and fade_chk.get("high_tv_tier") in ("elevated", "extreme"):
+        veto_note_html += f' ｜ <span class="badge b-warn">衰减终值对照 {float(fade_chk.get("vps_fade") or 0):.2f} ({fade_chk.get("fade_years_used")}Y Fade)</span>'
 
     repl = {
         "{{ECHARTS_SCRIPT_TAG}}": echarts_tag,
@@ -2780,7 +2904,7 @@ def render_html(
         "{{VAL_DEV_LABEL}}": C.get("val_dev_label") or meta["dev_label"],
         "{{KPI4_LABEL}}": C.get("kpi4_label") or kpi4_def_lbl,
         "{{DCF_MID}}": C.get("dcf_mid") or f"{dcf_mid:.2f}",
-        "{{DCF_SUBNOTE}}": C.get("dcf_subnote") or f"{meta['m1_short']} {dcf_pgm:.2f} / {meta['m2_short']} {dcf_em:.2f}",
+        "{{DCF_SUBNOTE}}": C.get("dcf_subnote") or f"{meta['m1_short']} {dcf_pgm:.2f} / {meta['m2_short']} {dcf_em:.2f}{anchor_badge_note}",
         "{{DEVIATION_CLASS}}": C.get("deviation_class") or dev_cls,
         "{{DEVIATION_PCT}}": C.get("deviation_pct") or dev_str,
         "{{DEVIATION_SUBNOTE}}": C.get("deviation_subnote") or (
@@ -2822,7 +2946,7 @@ def render_html(
             col_fmt=meta["sens_col_fmt"],
         ),
         "{{DCF_V2_META_HTML}}": C.get("dcf_v2_meta_html") if C.get("dcf_v2_meta_html") is not None else (
-            (div_banner_html if div_banner_html else "") + build_dcf_v2_meta_html(M, R, C=C, reverse_dcf=reverse_dcf)
+            build_dcf_v2_meta_html(M, R, C=C, reverse_dcf=reverse_dcf)
         ),
         "{{RESONANCE_ROWS}}": render_resonance_rows(C.get("resonance_rows") or C.get("resonance"), rating),
         "{{RATING_DETAIL_HTML}}": C.get("rating_detail_html") or build_rating_detail_from_json(rating, R),

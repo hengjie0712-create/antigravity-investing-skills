@@ -474,7 +474,8 @@ def _run_manifest_l1(
 
         checked_cnt += 1
         try:
-            exp_val = float(exp_raw)
+            scale_val = float(ck.get("mirror_scale", 1.0))
+            exp_val = float(exp_raw) * scale_val
         except (TypeError, ValueError):
             fail_cnt += 1
             print(f"   [FAIL] {name} ({loc}): mirror_path={mpath} 值非数值 ({exp_raw})")
@@ -949,6 +950,7 @@ def check_column_bloat(
                     })
                 elif (
                     name != "导读"
+                    and cc > 1
                     and not (col_is_note_hdr.get(cc, False) and not col_has_year_hdr.get(cc, False))
                     and (col_num_cnt.get(cc, 0) >= 2 or col_has_year_hdr.get(cc, False))
                     and w > numeric_max_w
@@ -970,7 +972,9 @@ def audit(
     manifest_path: Optional[str] = None,
     strict_rigor: bool = False,
     strict_depth: bool = False,
+    strict_variant: bool = False,
     strict_layout: bool = False,
+    strict_bloat: bool = False,
     timeout: int = 180,
 ) -> int:
     print(f"=== 七层验证金字塔审计 (L0–L6)：{os.path.basename(xlsx_path)} ===")
@@ -1051,27 +1055,43 @@ def audit(
                 for ck in rigor.get("checks", []):
                     mark = "PASS" if ck.get("pass") else "WARN"
                     print(f"   [{mark}] {ck.get('id', '')} {ck.get('name', '')}: {ck.get('detail', '')}")
-                if strict_rigor or strict_depth:
+                if strict_rigor or strict_depth or strict_variant:
                     checks_by_id = {ck.get("id"): ck.get("pass", False) for ck in rigor.get("checks", [])}
                     depth_active = bool(rigor.get("depth_gate_active")) or strict_depth
+                    variant_active = bool(rigor.get("variant_gate_active")) or strict_variant
                     r7_ok = bool(checks_by_id.get("R7", False)) if "R7" in checks_by_id else bool(
                         ((mirror.get("research_depth") or {}).get("depth_gate") or {}).get("pass", False)
+                    )
+                    r8_ok = bool(checks_by_id.get("R8", True)) if "R8" in checks_by_id else bool(
+                        (mirror.get("variant_perception_check") or {}).get("pass", True)
                     )
                     if strict_depth and not r7_ok:
                         l0_failed = True
                         r7_detail = ((mirror.get("research_depth") or {}).get("depth_gate") or {}).get("detail", "未通过")
                         print(f"[L0 FAIL] --strict-depth 研究深度硬门禁 R7 未通过: {r7_detail}")
+                    if strict_variant and not r8_ok:
+                        l0_failed = True
+                        r8_detail = (mirror.get("variant_perception_check") or {}).get("detail", "未通过")
+                        print(f"[L0 FAIL] --strict-variant 预期差硬门禁 R8 未通过: {r8_detail}")
                     if strict_rigor:
-                        min_sc = 6 if (depth_active and mx >= 7) else 5
+                        if variant_active and mx >= 8:
+                            min_sc = 7
+                            req_txt = "score>=7 且 R1/R2/R6/R7/R8 全部 PASS"
+                        elif depth_active and mx >= 7:
+                            min_sc = 6
+                            req_txt = "score>=6 且 R1/R2/R6/R7 全部 PASS"
+                        else:
+                            min_sc = 5
+                            req_txt = "score>=5 且 R1/R2/R6 全部 PASS"
                         if (
                             sc < min_sc
                             or not checks_by_id.get("R1", False)
                             or not checks_by_id.get("R2", False)
                             or not checks_by_id.get("R6", False)
                             or (depth_active and not r7_ok)
+                            or (variant_active and not r8_ok)
                         ):
                             l0_failed = True
-                            req_txt = "score>=6 且 R1/R2/R6/R7 全部 PASS" if (depth_active and mx >= 7) else "score>=5 且 R1/R2/R6 全部 PASS"
                             print(f"[L0 FAIL] --strict-rigor 门禁未通过（须 {req_txt}）")
 
     # L1: 优先采用坐标绑定 --manifest；无 --manifest 时回退旧版 [LEGACY_FUZZY] 启发式匹配
@@ -1189,21 +1209,26 @@ def audit(
         print("[L6c 行高紧凑度] PASS: 0 处行高虚胖")
 
     layout_failed = strict_layout and len(layout_overflows) > 0
-    failed = len(error_cells) > 0 or len(cycles) > 0 or l1_failed or l0_failed or cache_failed or layout_failed
+    bloat_failed = strict_bloat and (len(col_bloats) > 0 or len(row_bloats) > 0)
+    if bloat_failed:
+        print(f"[L6b/L6c FAIL] --strict-bloat 门禁未通过（列虚胖={len(col_bloats)}, 行虚胖={len(row_bloats)}）")
+    failed = len(error_cells) > 0 or len(cycles) > 0 or l1_failed or l0_failed or cache_failed or layout_failed or bloat_failed
     print("=== 审计结论:", "PASS ✓ ===" if not failed else "FAIL ✗ ===")
     return 1 if failed else 0
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="全行业估值 Excel 七层验证金字塔审计工具 v3.3 (L0–L6)")
+    parser = argparse.ArgumentParser(description="全行业估值 Excel 七层验证金字塔审计工具 v4.0 (L0–L6)")
     parser.add_argument("xlsx", help="待审计的 .xlsx 文件路径")
     parser.add_argument("--recalc", action="store_true", help="调用 LibreOffice 重算并回写缓存值（无 soffice 或失败直接报错退出）")
     parser.add_argument("--sanitize", action="store_true", help="清理空 <v/> 节点净化 XML")
     parser.add_argument("--mirror", default=None, help="dcf_result.json 路径（用于 L0 汇总与 L1 镜像对拍）")
     parser.add_argument("--manifest", default=None, help="audit_manifest.json 路径（启用坐标绑定 L1 精确审计与活公式校验）")
-    parser.add_argument("--strict-rigor", action="store_true", help="启用 L0 严格门禁（v1–3.2 须≥5/6且R1/R2/R6必过；v3.3 须≥6/7且R1/R2/R6/R7必过）")
-    parser.add_argument("--strict-depth", action="store_true", help="启用 v3.3 研究深度硬门禁 R7")
+    parser.add_argument("--strict-rigor", action="store_true", help="启用 L0 严格门禁（v1–3.2 须≥5/6；v3.3–3.5 须≥6/7；v3.6+/v4.0 须≥7/8且R1/R2/R6/R7/R8必过）")
+    parser.add_argument("--strict-depth", action="store_true", help="启用研究深度硬门禁 R7")
+    parser.add_argument("--strict-variant", action="store_true", help="启用 v3.6+/v4.0 预期差硬门禁 R8")
     parser.add_argument("--strict-layout", action="store_true", help="启用 L6 严格版面防裁切门禁（检测到溢出即返回非 0）")
+    parser.add_argument("--strict-bloat", action="store_true", help="启用 L6b/L6c 严格列宽行高紧凑门禁")
     parser.add_argument("--timeout", type=int, default=180, help="LibreOffice 重算超时时间（秒，默认 180）")
     args = parser.parse_args()
     return audit(
@@ -1214,7 +1239,9 @@ def main() -> int:
         manifest_path=args.manifest,
         strict_rigor=args.strict_rigor,
         strict_depth=args.strict_depth,
+        strict_variant=args.strict_variant,
         strict_layout=args.strict_layout,
+        strict_bloat=args.strict_bloat,
         timeout=args.timeout,
     )
 

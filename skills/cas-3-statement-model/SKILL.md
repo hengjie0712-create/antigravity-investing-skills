@@ -1,6 +1,6 @@
 ---
 name: cas-3-statement-model
-description: "Standalone integrated three-statement Excel model (Income Statement, Balance Sheet, Cash Flow) following Chinese Accounting Standards (CAS) and institutional Excel engineering standards. Triggers on \"A股三表模型\", \"三表建模\", \"CAS 3-statement model\", or \"独立三表 Excel 模型\". Note: for full single-stock deep research, Commando 3D rating, and DCF deliverables, use `stock-rating` instead."
+description: "Standalone integrated three-statement Excel model (Income Statement, Balance Sheet, Cash Flow) following Chinese Accounting Standards (CAS) and institutional Excel engineering standards. Triggers on \"A股三表模型\", \"三表建模\", \"CAS 3-statement model\", or \"独立三表 Excel 模型\". Note: for full single-stock deep research, 3D stock rating, and DCF deliverables, use `stock-rating` instead."
 ---
 
 # CAS 三表财务建模工作流 (`cas-3-statement-model`)
@@ -55,7 +55,7 @@ description: "Standalone integrated three-statement Excel model (Income Statemen
 ### Phase 4：生成 Excel 与 LibreOffice 重算审计
 1. 使用工作区 `.venv/bin/python3` + `openpyxl` 生成全活公式 `.xlsx`：**硬编码输入蓝字（附来源批注）、同表公式黑字、跨表链接绿字**。
 2. **强制重算与零错误校验**：
-   - 优先调用：`.venv/bin/python3 /Users/hengjie/Documents/投研工作台/01_公司研究/.agents/skills/stock-rating/scripts/audit_xlsx.py <输出文件>.xlsx --recalc --sanitize`；
+   - 优先调用：`${STOCK_RATING_PY:-.venv/bin/python3} .agents/skills/stock-rating/scripts/audit_xlsx.py <输出文件>.xlsx --recalc --sanitize`；
    - 或调用 `/Applications/LibreOffice.app/Contents/MacOS/soffice --headless --convert-to xlsx --outdir <独立临时目录> <输出文件>.xlsx`（不可同目录同名覆盖），再扫描确认 `0` 个 `#REF! / #DIV/0! / #VALUE! / #NAME? / #N/A` 且所有 `Checks = 0`。
 3. 命名规范：`[公司简称或代码]_三表模型_[YYYY-MM-DD].xlsx`（若已建档归入 `01_公司研究/<公司名>/`，不得覆盖既有 `*_DCF模型.xlsx`）。
 

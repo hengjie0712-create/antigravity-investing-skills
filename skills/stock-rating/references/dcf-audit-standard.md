@@ -1,4 +1,4 @@
-# 全行业估值建模与七层验证金字塔 v3.6 (`dcf-audit-standard`)
+# 全行业估值建模与七层验证金字塔 v4.0 (`dcf-audit-standard`)
 
 > **v3.3 核心原则**：100% 向下兼容 v1/v2/v3.0/v3.1/v3.2 `model.json`（旧模型默认沿用 `R1–R6` 不回归）；新模型（`schema_version >= "3.3"` 或显式 `--strict-depth`）强制启用 **R7 研究深度硬门禁**，要求 **≥ 6/7 且 R1/R2/R6/R7 全过**；统一通过 **L0 硬门禁 + 坐标级 L1 (`--manifest`) + L2–L5 重算审计 + L6 防裁切审计 (`--strict-layout`)**。
 
@@ -119,13 +119,13 @@
 | **R6** *(必过)* | ≥ 3 情景（权重非负且和=1.0）、≥ 2 情景真驱动覆盖、**递归检测含 `growth_scale` 直接 FAIL**、`sources ≥ 4` 且外键有效 | ≥ 3 业务驱动情景（权重和=1.0）+ `sources ≥ 4` + 有效外键 | ≥ 3 管线级情景（权重和=1.0）+ `sources ≥ 4` + 有效外键 | ≥ 3 分部级情景（权重和=1.0）+ `sources ≥ 4` + 有效外键 |
 | **R7** *(v3.3 必过)* | 去重信源 ≥15（≥3分部≥25）+ 覆盖≥4/5类(必含公告/行业/竞品) + 按基期营收≥70%有效`deep_dive`(≥20字`business_essence`+竞品对比) + 前瞻判断≥2 | 同左信源标准 + `financials_model.deep_dive`或`sectors[].deep_dive`含≥20字商业本质与竞品/≥2同业 + 前瞻判断≥2 | 去重信源≥25 + 覆盖≥4/5类(含必选3类) + 完整`pipeline_catalog`(≥入模数) + **0 打包管线(>10%直接FAIL)** + 按`|rNPV|`≥70%有效`deep_dive`(含头对头/竞品) + 前瞻判断≥2 | 去重信源≥15（≥3分部≥25）+ 覆盖≥4/5类(含必选3类) + 按`|attributable_val|`≥70%有效`deep_dive`(含商业本质+竞品) + 前瞻判断≥2 |
 
-| **R8** *(v3.6 必过)* | 当「悲观情景高于现价 / 内部中枢超出全部≥3家卖方目标价极值 / 隐含 WACC 偏离模型 >10pct」任一触发时，必填 `variant_perception`（`market_implied_summary ≥15字` + 1~3 条含 `assumption`/`why_market_wrong`/`falsifier`/`catalyst_date`/有效 `source_ids` 的 `key_disagreements`） | 同左（触发时校验） | 同左（触发时校验） | 同左（触发时校验） |
+| **R8** *(v4.0 必过)* | 当「悲观情景高于现价 / 内部中枢超出全部≥3家卖方目标价极值 / 隐含 WACC 偏离模型 >10pct」任一触发时，必填 `variant_perception`（`market_implied_summary ≥15字` + 1~3 条含 `assumption`/`why_market_wrong`/`falsifier`/`catalyst_date`/有效 `source_ids` 的 `key_disagreements`） | 同左（触发时校验） | 同左（触发时校验） | 同左（触发时校验） |
 
 *注*：当 `schema_version >= "3.3"` 或 `--strict-depth` 时激活 R7 硬门禁（7 项 `>= 6/7` 且 `R1/R2/R6/R7` 必过）；当 `schema_version >= "3.6"` 或 `--strict-variant` 时激活 R8 预期差门禁与 R5 同口径强校验（8 项 `>= 7/8` 且 `R1/R2/R6/R7/R8` 必过）；旧版模型保持 100% 向下兼容。
 
-### 4.2 L1~L6/L6b/L6c 技术审计标准（`audit_xlsx.py` v3.5）
+### 4.2 L1~L6/L6b/L6c 技术审计标准（`audit_xlsx.py` v4.0）
 
-| 层级 | 验证名称 | 验收标准与 v3.5 升级明细 |
+| 层级 | 验证名称 | 验收标准与 v4.0 升级明细 |
 |---|---|---|
 | **L1** | **坐标级 Python 镜像对拍（`--manifest`，误差 < 0.1%）** | 读取 `audit_manifest.json` 逐项按精确 `(sheet, cell)` 核验：① 若 `must_be_formula: true` 但该格被篡改为硬编码常数 → **直接 `FAIL (exit 1)`**；② 缓存值与 `dcf_result.json` 按 `mirror_path` 取值相对误差 ≥ 0.1%（或两方法互换）→ **直接 `FAIL (exit 1)`**；覆盖全部核心估值输出与关键中间行（Python 求解快照标 `must_be_formula: false`）。无 `--manifest` 时回退旧启发式并标注 `[LEGACY_FUZZY]`。 |
 | **L2** | **公式全量回读** | 0 个 `#REF!`、`#DIV/0!`、`#VALUE!`、`#NAME?`、`#N/A`、`#NUM!`、`Err:` |
@@ -138,7 +138,7 @@
 
 ---
 
-## 五、`model.json` v3.6 与 `dcf_result.json` v3.6 核心字段速查
+## 五、`model.json` v4.0 与 `dcf_result.json` v4.0 核心字段速查
 
 | 模块 | 新增 / 核心字段（100% 兼容 v1/v2） | 说明 |
 |---|---|---|
@@ -148,3 +148,15 @@
 | **创新药 `rnpv_model`** | `tail_years`, `unrestricted_cash`, `rd_pos_weighted(false)`, `rd_stage_probs[]`, `milestones[]`, `commercial_capex_pct`, `commercial_nwc_pct`, `accounting_ni[]` | 输出全周期 `risk_adjusted_cf`, `cash_runway_years`, `pre_launch_funding_gap`（无 `accounting_ni` 时 `NI/EPS=None`） |
 | **集团/地产 `sotp_model`** | `apply_holding_discount_to_listed(false)`, `parts[].value_basis("enterprise\|equity\|attributable_equity")`, `dev_cashflows[]`, `land_cost_included_in_margin(true)`, `undeveloped_land_value` | 严格按 `value_basis` 隔离债务与权益比例 |
 | **`dcf_result.json` 统一顶层** | `coverage_status("full\|limited")`, `valuation_roles`, `method_divergence_pct`, `terminal_steady_state_check`, `warnings[]`, `method_labels`, `rigor_check` | `render_core_html.py`、`rating_engine.py`、`consistency_check.py` 共享单源真值 |
+
+---
+
+## 六、v4.0 新增字段与统一门禁速查
+
+| 维度 | 说明 |
+|---|---|
+| **L0 统一分档门槛** | `max_score==6` → ≥5/6（R1/2/6 必过）；`max_score==7` → ≥6/7（R1/2/6/7 必过）；`max_score>=8` → ≥7/8（R1/2/6/7/8 必过） |
+| **`fair_value_anchor`（D1=A）** | 双方法分歧 >25% 或 M2 为恒等校验时自动切回主估值 M1（PGM/RI/rNPV/SOTP） |
+| **`governance_scorecard`（D2=A）** | 8 项 0–2 分联动净现金折价：`≤6→30%`、`7–11→10%`、`≥12→0%`（支持 ≥6 字理由覆写） |
+| **`fade_years` / `terminal_fade_check`** | TV/EV >75% 自动并行 5Y/指定年数衰减对照；TV/EV >85% 置信度封顶 `medium` 且 K 档须过稳健性校验 |
+| **`trading_comps` / `comps_band`** | 同业 P10/P25/Median/P75/P90 区间带（仅作边界校验，越 P10–P90 触发 R8，绝不与 DCF 加权） |

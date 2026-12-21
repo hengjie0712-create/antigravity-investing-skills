@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-三维股票评级体系 · 业务驱动估值引擎 v3.1 (dcf_engine.py)
+三维股票评级体系 · 业务驱动估值引擎 v4.0 (dcf_engine.py)
 
-纯 Python 3.9+ 标准库实现，零外部依赖。100% 向下兼容 v1 / v2 / v3.0 model.json。
+纯 Python 3.9+ 标准库实现，零外部依赖。100% 向下兼容 v1 / v2 / v3.x / v4.0 model.json。
 
 核心能力（覆盖 8 大行业原型 × 4 种估值引擎）：
   1. 统一估值方法路由 (valuation_method) 与原型合法性白名单校验：
@@ -32,6 +32,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -58,17 +59,17 @@ SOURCE_STANDARD_CATEGORIES = (
 
 
 def _classify_source_category(raw_cat: str, name: str = "") -> str:
-    """将来源标签/名称归入 5 大标准投研信源类别（用于研究深度覆盖度统计）。"""
+    """将来源标签/名称归入 5 大标准投研信源类别（优先显式 category，短英文词使用词边界匹配防误判）。"""
     txt = f"{raw_cat} {name}".lower()
     if any(k in txt for k in ("电话会", "业绩会", "调研纪要", "指引", "earnings call", "transcript", "management", "guidance")):
         return "电话会/指引"
-    if any(k in txt for k in ("竞品", "同业", "可比", "对手", "peer", "comp", "head-to-head", "clinicaltrials")):
+    if any(k in txt for k in ("竞品", "同业", "可比", "对手", "peer", "head-to-head", "clinicaltrials")) or re.search(r"\b(comps?|competitors?)\b", txt):
         return "竞品/同业"
-    if any(k in txt for k in ("行业", "大盘", "流行病学", "统计局", "协会", "癌症中心", "globocan", "idc", "gartner", "tam", "规模")):
+    if any(k in txt for k in ("行业", "大盘", "流行病学", "统计局", "协会", "癌症中心", "globocan", "idc", "gartner", "规模")) or re.search(r"\btam\b", txt):
         return "行业数据"
     if any(k in txt for k in ("卖方", "券商", "研报", "点评", "一致预期", "目标价", "高盛", "花旗", "摩根", "瑞银", "ubs", "野村", "杰富瑞", "汇丰", "巴克莱", "东吴", "中金", "中信")):
         return "卖方/券商"
-    if any(k in txt for k in ("披露", "公告", "年报", "中报", "季报", "财报", "港交所", "hkex", "sec", "10-k", "10-q", "20-f", "ifrs", "股本", "月报", "资产负债表", "行情")):
+    if any(k in txt for k in ("披露", "公告", "年报", "中报", "季报", "财报", "港交所", "hkex", "10-k", "10-q", "20-f", "ifrs", "股本", "月报", "资产负债表", "行情")) or re.search(r"\bsec\b", txt):
         return "公告/财报"
     return raw_cat.strip("[] ") if raw_cat.strip("[] ") else "其他"
 
@@ -350,6 +351,300 @@ def compute_earnings_quality(m: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def evaluate_governance_scorecard(m: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """D2=A: 治理评分卡评估与净现金折价联动（≤6分 30% / 7–11分 10% / ≥12分 0%，支持带理由覆写）。"""
+    gs = m.get("governance_scorecard")
+    if not isinstance(gs, dict) or not gs:
+        return None
+    items = gs.get("items")
+    if isinstance(items, list) and items:
+        total_score = sum(
+            float(it.get("score", 0.0)) for it in items if isinstance(it, dict) and _is_numeric(it.get("score"))
+        )
+    elif _is_numeric(gs.get("total_score")):
+        total_score = float(gs["total_score"])
+    else:
+        return None
+
+    total_int = int(round(total_score)) if abs(total_score - round(total_score)) < 1e-6 else total_score
+    if total_score <= 6.0:
+        tier, derived_haircut, comp_cap, conf_cap = "weak", 0.30, "A", "medium"
+    elif total_score < 12.0:
+        tier, derived_haircut, comp_cap, conf_cap = "neutral", 0.10, None, None
+    else:
+        tier, derived_haircut, comp_cap, conf_cap = "strong", 0.0, None, None
+
+    ov_raw = gs.get("cash_haircut_override")
+    ov_rat = str(gs.get("override_rationale") or "").strip()
+    effective_haircut = derived_haircut
+    overridden = False
+    if _is_numeric(ov_raw):
+        ov_val = float(ov_raw)
+        if not (0.0 <= ov_val <= 0.50):
+            raise ValueError(f"governance_scorecard.cash_haircut_override 须在 [0.0, 0.50] 之间，收到: {ov_val}")
+        if len(ov_rat) < 6:
+            raise ValueError("governance_scorecard.cash_haircut_override 须附不少于 6 字的 override_rationale")
+        effective_haircut = ov_val
+        overridden = True
+
+    return {
+        "total_score": total_int,
+        "tier": tier,
+        "derived_cash_haircut_pct": round(derived_haircut, 4),
+        "cash_haircut_override": round(float(ov_raw), 4) if _is_numeric(ov_raw) else None,
+        "effective_cash_haircut_pct": round(effective_haircut, 4),
+        "overridden": overridden,
+        "override_rationale": ov_rat,
+        "company_cap": comp_cap,
+        "confidence_cap": conf_cap,
+    }
+
+
+def _percentile_inc(values: List[float], p: float) -> Optional[float]:
+    """线性插值百分位（与 Excel PERCENTILE.INC 完全一致）。"""
+    clean = sorted(float(x) for x in values if _is_numeric(x))
+    if not clean:
+        return None
+    if len(clean) == 1:
+        return clean[0]
+    k = (len(clean) - 1) * float(p)
+    f = math.floor(k)
+    c = math.ceil(k)
+    if f == c:
+        return clean[int(k)]
+    return clean[int(f)] + (clean[int(c)] - clean[int(f)]) * (k - f)
+
+
+def compute_fair_value_anchor(res: Dict[str, Any], m: Dict[str, Any]) -> Dict[str, Any]:
+    """D1=A: 双方法分歧 >25% 或 M2 为恒等校验时，自动切回主估值 M1（PGM/RI/rNPV/SOTP），否则取双方法均值。"""
+    cur_price = float(m.get("current_price") or 0.0)
+    div_pct = res.get("method_divergence_pct")
+    m2_is_id = bool(res.get("m2_is_identity_check", False))
+    weighted = res.get("weighted") if isinstance(res.get("weighted"), dict) else None
+    base = res.get("base") or {}
+    val_rng = res.get("valuation_range") or {}
+
+    if weighted and weighted.get("weighted_mid") is not None and weighted.get("weighted_pgm") is not None:
+        m1_val = float(weighted["weighted_pgm"])
+        mid_val = float(weighted["weighted_mid"])
+        m1_key = "weighted_pgm"
+        mid_key = "weighted_mid"
+    else:
+        m1_val = float((base.get("pgm") or {}).get("value_per_share") or 0.0)
+        mid_val = float(val_rng.get("base_mid") or m1_val)
+        m1_key = "base_pgm"
+        mid_key = "base_mid"
+
+    if m2_is_id:
+        anchor_source = m1_key
+        anchor_val = m1_val
+        switched = True
+        reason = "方法2为数学恒等检验项，自动采用主估值 M1 作为唯一评级锚"
+    elif div_pct is not None and float(div_pct) > 25.0:
+        anchor_source = m1_key
+        anchor_val = m1_val
+        switched = True
+        reason = f"双方法分歧 {float(div_pct):.2f}% > 25%，自动切回主估值 M1（PGM）防止辅方法拉偏评级"
+    else:
+        anchor_source = mid_key
+        anchor_val = mid_val
+        switched = False
+        reason = ""
+
+    upside_pct = round((anchor_val / cur_price - 1.0) * 100.0, 2) if cur_price > 0 else None
+    return {
+        "policy": "primary_m1_on_high_divergence",
+        "anchor_source": anchor_source,
+        "value": round(anchor_val, 4),
+        "upside_vs_current_pct": upside_pct,
+        "method_divergence_pct": div_pct,
+        "switched": switched,
+        "switched_reason": reason,
+        "deviation_vs_anchor": deviation_assessment(cur_price, anchor_val) if cur_price > 0 and anchor_val > 0 else None,
+    }
+
+
+def compute_trading_comps_band(
+    m: Dict[str, Any],
+    res: Dict[str, Any],
+    anchor_val: Optional[float] = None,
+) -> Optional[Dict[str, Any]]:
+    """v4.0 可比公司同业分位区间带（第三支柱：仅作合理边界，绝不与 DCF 机械加权平均）。"""
+    tc = m.get("trading_comps")
+    if not isinstance(tc, dict) or not tc:
+        return None
+    peers = tc.get("peers")
+    if not isinstance(peers, list) or not peers:
+        return None
+    basis = str(tc.get("basis") or "ev_ebit_ntm").strip().lower()
+    mult_vals = [float(p[basis]) for p in peers if isinstance(p, dict) and _is_numeric(p.get(basis)) and float(p[basis]) > 0]
+    if len(mult_vals) < 3:
+        return None
+
+    p10 = _percentile_inc(mult_vals, 0.10)
+    p25 = _percentile_inc(mult_vals, 0.25)
+    med = _percentile_inc(mult_vals, 0.50)
+    p75 = _percentile_inc(mult_vals, 0.75)
+    p90 = _percentile_inc(mult_vals, 0.90)
+
+    # 确定目标公司 NTM 指标值（优先显式传入 metric_value，否则取首年非过渡预测）
+    metric_val: Optional[float] = float(tc["metric_value"]) if _is_numeric(tc.get("metric_value")) else None
+    if metric_val is None:
+        projs = (res.get("base") or {}).get("projections") or []
+        p_idx = 1 if (bool(m.get("base_is_transition")) and len(projs) > 1) else 0
+        p0 = projs[p_idx] if projs else {}
+        if basis == "ev_ebit_ntm":
+            metric_val = float(p0["ebit"]) if _is_numeric(p0.get("ebit")) else None
+        elif basis == "ev_ebitda_ntm":
+            metric_val = float(p0["ebitda"]) if _is_numeric(p0.get("ebitda")) else None
+        elif basis == "pe_ntm":
+            metric_val = float(p0["attributable_net_income"]) if _is_numeric(p0.get("attributable_net_income")) else None
+        elif basis == "pb_mrq":
+            fin = res.get("financials") or {}
+            bv0 = fin.get("bvps_current")
+            if _is_numeric(bv0):
+                shares_t = float(m.get("shares") or 1.0)
+                metric_val = float(bv0) * shares_t
+
+    shares = float(m.get("shares") or 0.0)
+    fx_rate = float(m.get("fx_rate") or 1.0)
+    net_debt = float(res.get("net_debt") or 0.0)
+    minority = float(res.get("minority") or 0.0)
+    is_ev_basis = basis.startswith("ev_")
+
+    def _to_vps(mult: Optional[float]) -> Optional[float]:
+        if mult is None or metric_val is None or shares <= 0 or fx_rate <= 0:
+            return None
+        if is_ev_basis:
+            eq_v = mult * metric_val - net_debt - minority
+        else:
+            eq_v = mult * metric_val
+        return round((eq_v / shares) / fx_rate, 4)
+
+    vps_p10 = _to_vps(p10)
+    vps_p25 = _to_vps(p25)
+    vps_med = _to_vps(med)
+    vps_p75 = _to_vps(p75)
+    vps_p90 = _to_vps(p90)
+
+    dcf_pos: Optional[str] = None
+    ref_v = anchor_val if anchor_val is not None else (res.get("valuation_range") or {}).get("base_mid")
+    if ref_v is not None and vps_p10 is not None and vps_p90 is not None:
+        rv = float(ref_v)
+        if rv < vps_p10:
+            dcf_pos = "below_p10"
+        elif vps_p25 is not None and rv < vps_p25:
+            dcf_pos = "p10_p25"
+        elif vps_p75 is not None and rv <= vps_p75:
+            dcf_pos = "p25_p75"
+        elif rv <= vps_p90:
+            dcf_pos = "p75_p90"
+        else:
+            dcf_pos = "above_p90"
+
+    return {
+        "role": "sanity_band",
+        "basis": basis,
+        "peer_count": len(mult_vals),
+        "metric_value": round(metric_val, 2) if metric_val is not None else None,
+        "p10": round(p10, 4) if p10 is not None else None,
+        "p25": round(p25, 4) if p25 is not None else None,
+        "median": round(med, 4) if med is not None else None,
+        "p75": round(p75, 4) if p75 is not None else None,
+        "p90": round(p90, 4) if p90 is not None else None,
+        "implied_vps_p10": vps_p10,
+        "implied_vps_p25": vps_p25,
+        "implied_vps_median": vps_med,
+        "implied_vps_p75": vps_p75,
+        "implied_vps_p90": vps_p90,
+        "dcf_position": dcf_pos,
+    }
+
+
+def compute_terminal_fade_check(
+    m: Dict[str, Any],
+    cap_info: Dict[str, Any],
+    base_res: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """v4.0 fade_years 两阶段衰减终值对照（TV/EV > 75% 或显式配置 fade_years>0 时触发）。"""
+    tv_share_std = float((base_res.get("pgm") or {}).get("terminal_value_share_of_ev") or 0.0)
+    explicit_fade = int(m.get("fade_years") or 0)
+    if explicit_fade <= 0 and tv_share_std <= 0.75:
+        return None
+    fade_n = explicit_fade if explicit_fade > 0 else 5
+    projs = base_res.get("projections") or []
+    if len(projs) < 1:
+        return None
+
+    eff_wacc = float((base_res.get("assumptions_used") or {}).get("wacc") or cap_info["wacc"])
+    term_g = float((base_res.get("assumptions_used") or {}).get("terminal_growth") or m.get("terminal_growth") or 0.025)
+    if eff_wacc <= term_g + 1e-6:
+        return None
+
+    last_p = projs[-1]
+    prev_p = projs[-2] if len(projs) >= 2 else None
+    last_nopat = float(base_res.get("_last_proj_raw", {}).get("nopat") or last_p.get("nopat") or 0.0)
+    last_ufcf = float(base_res.get("_ufcf_series_raw", [last_p.get("ufcf") or 0.0])[-1])
+    if last_nopat <= 0:
+        return None
+
+    if prev_p and _is_numeric(prev_p.get("nopat")) and float(prev_p["nopat"]) > 0:
+        g_last = max(term_g, min(0.30, last_nopat / float(prev_p["nopat"]) - 1.0))
+    elif prev_p and _is_numeric(prev_p.get("revenue")) and float(prev_p["revenue"]) > 0 and _is_numeric(last_p.get("revenue")):
+        g_last = max(term_g, min(0.30, float(last_p["revenue"]) / float(prev_p["revenue"]) - 1.0))
+    else:
+        g_last = term_g
+
+    last_conv = max(0.0, min(1.5, last_ufcf / last_nopat))
+    tr_raw = m.get("terminal_ronic")
+    steady_ronic = float(tr_raw) if (_is_numeric(tr_raw) and float(tr_raw) > term_g) else eff_wacc
+    steady_conv = max(0.0, min(1.0, 1.0 - term_g / steady_ronic))
+
+    n_disc_base = float(base_res.get("discount_periods") or len(projs))
+    pv_exp_std = float(base_res.get("_pv_explicit_raw") or base_res.get("pv_explicit_fcf") or 0.0)
+    pv_fade = 0.0
+    nopat_cur = last_nopat
+    ufcf_cur = last_ufcf
+    for k in range(1, fade_n + 1):
+        frac = float(k) / float(fade_n)
+        g_k = g_last + (term_g - g_last) * frac
+        conv_k = last_conv + (steady_conv - last_conv) * frac
+        nopat_cur = nopat_cur * (1.0 + g_k)
+        ufcf_cur = nopat_cur * conv_k
+        pv_fade += ufcf_cur / ((1.0 + eff_wacc) ** (n_disc_base + k))
+
+    tv_fade = ufcf_cur * (1.0 + term_g) / (eff_wacc - term_g)
+    pv_tv_fade = tv_fade / ((1.0 + eff_wacc) ** (n_disc_base + fade_n))
+    ev_fade = pv_exp_std + pv_fade + pv_tv_fade
+    eq_fade = ev_fade - float(cap_info["net_debt"]) - float(cap_info["minority"])
+    shares = float(m["shares"])
+    fx_rate = float(m.get("fx_rate", 1.0))
+    cur_px = float(m.get("current_price") or 0.0)
+    vps_fade = (eq_fade / shares) / fx_rate
+    vps_std = float((base_res.get("pgm") or {}).get("value_per_share") or 0.0)
+    tv_share_fade = (pv_tv_fade / ev_fade) if abs(ev_fade) > 1e-9 else 0.0
+    diff_pct = ((vps_fade / vps_std - 1.0) * 100.0) if abs(vps_std) > 1e-9 else None
+    up_fade = ((vps_fade / cur_px - 1.0) * 100.0) if cur_px > 0 else None
+
+    if tv_share_std > 0.85:
+        tier = "extreme"
+    elif tv_share_std > 0.75:
+        tier = "elevated"
+    else:
+        tier = "normal"
+
+    return {
+        "fade_years_used": fade_n,
+        "tv_share_standard": round(tv_share_std, 4),
+        "tv_share_fade": round(tv_share_fade, 4),
+        "vps_standard": round(vps_std, 4),
+        "vps_fade": round(vps_fade, 4),
+        "fade_diff_pct": round(diff_pct, 2) if diff_pct is not None else None,
+        "fade_upside_vs_current_pct": round(up_fade, 2) if up_fade is not None else None,
+        "high_tv_tier": tier,
+    }
+
+
 def evaluate_variant_perception(
     m: Dict[str, Any],
     wacc: float,
@@ -358,8 +653,12 @@ def evaluate_variant_perception(
     weighted_summary: Optional[Dict[str, Any]],
     valid_source_ids: Set[str],
     base_mid: Optional[float] = None,
+    method: str = "dcf",
+    res_extra: Optional[Dict[str, Any]] = None,
+    comps_band: Optional[Dict[str, Any]] = None,
+    anchor_val: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """评估极端偏离触发条件并校验 variant_perception 预期差闭环（R8 门禁）。"""
+    """评估极端偏离触发条件并校验 variant_perception 预期差闭环（R8 门禁 · 全四大估值引擎统一）。"""
     trigger_reasons: List[str] = []
 
     # 触发条件 1：悲观/压力情景高于现价
@@ -374,7 +673,7 @@ def evaluate_variant_perception(
             break
 
     # 触发条件 2：内部主估值中枢高于全部或低于全部卖方目标价（需 ≥3 家有效目标价）
-    primary_mid = (weighted_summary or {}).get("weighted_mid")
+    primary_mid = anchor_val if anchor_val is not None else (weighted_summary or {}).get("weighted_mid")
     if primary_mid is None:
         primary_mid = base_mid
     brokers = (m.get("consensus") or {}).get("broker_forecasts") or []
@@ -398,16 +697,40 @@ def evaluate_variant_perception(
                 f"内部估值中枢 {float(primary_mid):.2f} 低于全部 {len(tp_vals)} 家卖方最低目标价 {tp_min:.2f}"
             )
 
-    # 触发条件 3：隐含 WACC 与模型 WACC 偏离 > 10 个百分点
-    imp_wacc = (reverse_implied or {}).get("implied_wacc")
+    # 触发条件 3：隐含折现率 / 控股折价极端偏离（全 4 引擎适配）
     wacc_gap_triggered = False
-    if imp_wacc is not None and abs(float(imp_wacc) - float(wacc)) > 0.10:
-        wacc_gap_triggered = True
-        trigger_reasons.append(
-            f"现价隐含 WACC {float(imp_wacc)*100:.1f}% 与模型 WACC {float(wacc)*100:.1f}% 偏离超过 10pct"
-        )
+    rev_imp = reverse_implied or {}
+    if method == "residual_income":
+        imp_re = rev_imp.get("implied_re")
+        if _is_numeric(imp_re) and abs(float(imp_re) - float(wacc)) > 0.10:
+            wacc_gap_triggered = True
+            trigger_reasons.append(
+                f"现价隐含股权成本 re {float(imp_re)*100:.1f}% 与模型 re {float(wacc)*100:.1f}% 偏离超过 10pct"
+            )
+    elif method == "sotp":
+        imp_hd = rev_imp.get("implied_holding_discount")
+        mod_hd = (res_extra or {}).get("holding_discount")
+        if _is_numeric(imp_hd) and _is_numeric(mod_hd) and abs(float(imp_hd) - float(mod_hd)) > 0.15:
+            wacc_gap_triggered = True
+            trigger_reasons.append(
+                f"现价隐含控股折价 {float(imp_hd)*100:.1f}% 与模型折价 {float(mod_hd)*100:.1f}% 偏离超过 15pct"
+            )
+    else:
+        imp_wacc = rev_imp.get("implied_wacc")
+        if _is_numeric(imp_wacc) and abs(float(imp_wacc) - float(wacc)) > 0.10:
+            wacc_gap_triggered = True
+            trigger_reasons.append(
+                f"现价隐含 WACC {float(imp_wacc)*100:.1f}% 与模型 WACC {float(wacc)*100:.1f}% 偏离超过 10pct"
+            )
 
-    triggered = bear_above_price or outside_brokers or wacc_gap_triggered
+    # 触发条件 4（v4.0 可选）：落在同业 P10–P90 区间外
+    outside_comps = False
+    if isinstance(comps_band, dict) and comps_band.get("dcf_position") in ("below_p10", "above_p90"):
+        outside_comps = True
+        pos_lbl = "低于同业 P10" if comps_band["dcf_position"] == "below_p10" else "高于同业 P90"
+        trigger_reasons.append(f"内部主估值锚{pos_lbl}（basis={comps_band.get('basis', '')}）")
+
+    triggered = bear_above_price or outside_brokers or wacc_gap_triggered or outside_comps
     vp = m.get("variant_perception")
     missing_items: List[str] = []
 
@@ -421,6 +744,7 @@ def evaluate_variant_perception(
             "bear_above_price": bear_above_price,
             "outside_brokers": outside_brokers,
             "wacc_gap_triggered": wacc_gap_triggered,
+            "outside_comps": outside_comps,
             "trigger_reasons": [],
             "missing_items": [],
             "detail": "未触发极端偏离阈值（无需强制预期差答辩）",
@@ -463,6 +787,7 @@ def evaluate_variant_perception(
         "bear_above_price": bear_above_price,
         "outside_brokers": outside_brokers,
         "wacc_gap_triggered": wacc_gap_triggered,
+        "outside_comps": outside_comps,
         "trigger_reasons": trigger_reasons,
         "missing_items": missing_items,
         "detail": detail,
@@ -471,7 +796,7 @@ def evaluate_variant_perception(
 
 
 def apply_variant_gate_to_rigor(rigor: Dict[str, Any], r8: Dict[str, Any], variant_active: bool) -> None:
-    """将 R8 按需合入 rigor_check（v3.6 / --strict-variant 时生效）。"""
+    """将 R8 按需合入 rigor_check（v3.6+/v4.0 / --strict-variant 时生效）。"""
     if not variant_active:
         return
     checks = list(rigor.get("checks") or [])
@@ -483,10 +808,18 @@ def apply_variant_gate_to_rigor(rigor: Dict[str, Any], r8: Dict[str, Any], varia
     rigor["score"] = score
     rigor["max_score"] = max_s
     rigor["variant_gate_active"] = True
+    checks_by_id = {c.get("id"): bool(c.get("pass", False)) for c in checks}
+    core_ok = checks_by_id.get("R1", False) and checks_by_id.get("R2", False) and checks_by_id.get("R6", False)
+    if max_s >= 8:
+        is_inst = core_ok and checks_by_id.get("R7", False) and checks_by_id.get("R8", False) and score >= 7
+    elif max_s == 7:
+        is_inst = core_ok and checks_by_id.get("R7", False) and score >= 6
+    else:
+        is_inst = core_ok and score >= 5
     pass_ratio = score / max_s if max_s > 0 else 0.0
     rigor["grade"] = (
         "机构级 (Institutional)"
-        if (max_s >= 8 and score >= 7) or (max_s == 7 and score >= 6) or (max_s <= 6 and pass_ratio >= 5 / 6)
+        if is_inst
         else ("进阶 (Intermediate)" if pass_ratio >= 0.55 else "粗略版 (Legacy/Coarse)")
     )
 
@@ -1524,7 +1857,18 @@ def compute_wacc_and_net_debt(m: Dict[str, Any]) -> Dict[str, Any]:
     minority_basis = str(cs.get("minority_valuation_basis", "book"))
 
     total_debt = short_debt + curr_noncurr + long_debt + bonds + leases
-    net_debt = total_debt - total_cash - associates - non_op_assets
+    raw_net_debt = total_debt - total_cash - associates - non_op_assets
+    gov_summary = evaluate_governance_scorecard(m)
+    cash_haircut_pct = float(gov_summary["effective_cash_haircut_pct"]) if gov_summary else 0.0
+    if cash_haircut_pct > 0.0:
+        if raw_net_debt < 0.0:
+            cash_haircut_amount = (-raw_net_debt) * cash_haircut_pct
+        else:
+            cash_haircut_amount = non_op_assets * cash_haircut_pct
+        net_debt = raw_net_debt + cash_haircut_amount
+    else:
+        cash_haircut_amount = 0.0
+        net_debt = raw_net_debt
 
     fx_rate = float(m.get("fx_rate", 1.0))  # 1 price_currency = fx_rate reporting_currency
     shares = float(m["shares"])
@@ -1563,6 +1907,10 @@ def compute_wacc_and_net_debt(m: Dict[str, Any]) -> Dict[str, Any]:
         "total_debt": total_debt,
         "associates": associates,
         "non_operating_assets": non_op_assets,
+        "raw_net_debt": raw_net_debt,
+        "cash_haircut_pct": cash_haircut_pct,
+        "cash_haircut_amount": cash_haircut_amount,
+        "governance_summary": gov_summary,
         "net_debt": net_debt,
         "minority": minority,
         "minority_valuation_basis": minority_basis,
@@ -3272,6 +3620,69 @@ def evaluate_model_rigor(
     }
 
 
+def resolve_consensus_row_metrics(
+    item: Dict[str, Any],
+    m_rev: Optional[float],
+    m_ni: Optional[float],
+) -> Dict[str, Any]:
+    """E1 单一共享口径函数：同时供 dcf_engine、build_dcf_xlsx 与 xlsx_alt_builders 调用。"""
+    c_rev = item.get("revenue")
+    c_ni = item.get("attributable_net_income")
+    rev_diff = (
+        round((m_rev / c_rev - 1.0) * 100.0, 2)
+        if (m_rev is not None and _is_numeric(c_rev) and float(c_rev) > 0)
+        else None
+    )
+
+    basis_align = item.get("basis_alignment") or ""
+    sbc_add = float(item["sbc_addback"]) if _is_numeric(item.get("sbc_addback")) else None
+    raw_adj_ni = float(item["model_adjusted_ni"]) if _is_numeric(item.get("model_adjusted_ni")) else None
+    if raw_adj_ni is not None:
+        model_adj_ni: Optional[float] = round(raw_adj_ni, 2)
+        comp_basis = item.get("comparison_basis") or "adjusted (显式调整后同口径)"
+        basis_aligned = True
+        basis_mismatch = False
+    elif sbc_add is not None and m_ni is not None:
+        model_adj_ni = round(float(m_ni) + sbc_add, 2)
+        comp_basis = item.get("comparison_basis") or "adjusted (IFRS+SBC)"
+        basis_aligned = True
+        basis_mismatch = False
+    else:
+        model_adj_ni = None
+        hint_txt = f"{item.get('note', '')} {item.get('consensus_basis', '')}".lower()
+        looks_non_ifrs = any(tok in hint_txt for tok in _NON_IFRS_HINT_RE)
+        if basis_align == "same":
+            comp_basis = item.get("comparison_basis") or "same"
+            basis_aligned = True
+            basis_mismatch = False
+        elif looks_non_ifrs and _is_numeric(c_ni) and m_ni is not None:
+            comp_basis = item.get("comparison_basis") or "mismatch (IFRS vs Non-IFRS)"
+            basis_aligned = False
+            basis_mismatch = True
+        else:
+            comp_basis = item.get("comparison_basis") or "same"
+            basis_aligned = True
+            basis_mismatch = False
+
+    ni_for_diff = model_adj_ni if model_adj_ni is not None else m_ni
+    ni_diff = (
+        round((ni_for_diff / c_ni - 1.0) * 100.0, 2)
+        if (ni_for_diff is not None and _is_numeric(c_ni) and float(c_ni) > 0)
+        else None
+    )
+    return {
+        "consensus_revenue": c_rev,
+        "consensus_net_income": c_ni,
+        "revenue_diff_pct": rev_diff,
+        "model_adjusted_ni": model_adj_ni,
+        "sbc_addback": sbc_add,
+        "ni_diff_pct": ni_diff,
+        "basis_aligned": basis_aligned,
+        "basis_mismatch_warning": basis_mismatch,
+        "comparison_basis": comp_basis,
+    }
+
+
 def compute_consensus_comparison(m: Dict[str, Any], base_res: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
     _, norm_rows = normalize_consensus_years(m)
     if not norm_rows:
@@ -3285,68 +3696,24 @@ def compute_consensus_comparison(m: Dict[str, Any], base_res: Dict[str, Any]) ->
             continue
         m_rev = p.get("revenue")
         m_ni = p.get("attributable_net_income")
-        c_rev = item.get("revenue")
-        c_ni = item.get("attributable_net_income")
-        rev_diff = (
-            round((m_rev / c_rev - 1.0) * 100.0, 2)
-            if (m_rev is not None and _is_numeric(c_rev) and float(c_rev) > 0)
-            else None
-        )
-
-        # 同口径对齐：支持显式 model_adjusted_ni 或 sbc_addback（仅用于利润偏差对比，严禁加回 UFCF）
-        basis_align = item.get("basis_alignment") or ""
-        sbc_add = float(item["sbc_addback"]) if _is_numeric(item.get("sbc_addback")) else None
-        raw_adj_ni = float(item["model_adjusted_ni"]) if _is_numeric(item.get("model_adjusted_ni")) else None
-        if raw_adj_ni is not None:
-            model_adj_ni: Optional[float] = round(raw_adj_ni, 2)
-            comp_basis = item.get("comparison_basis") or "adjusted (显式调整后同口径)"
-            basis_aligned = True
-            basis_mismatch = False
-        elif sbc_add is not None and m_ni is not None:
-            model_adj_ni = round(float(m_ni) + sbc_add, 2)
-            comp_basis = item.get("comparison_basis") or "adjusted (IFRS+SBC)"
-            basis_aligned = True
-            basis_mismatch = False
-        else:
-            model_adj_ni = None
-            hint_txt = f"{item.get('note', '')} {item.get('consensus_basis', '')}".lower()
-            looks_non_ifrs = any(tok in hint_txt for tok in _NON_IFRS_HINT_RE)
-            if basis_align == "same":
-                comp_basis = item.get("comparison_basis") or "same"
-                basis_aligned = True
-                basis_mismatch = False
-            elif looks_non_ifrs and _is_numeric(c_ni) and m_ni is not None:
-                comp_basis = item.get("comparison_basis") or "mismatch (IFRS vs Non-IFRS)"
-                basis_aligned = False
-                basis_mismatch = True
-            else:
-                comp_basis = item.get("comparison_basis") or "same"
-                basis_aligned = True
-                basis_mismatch = False
-
-        ni_for_diff = model_adj_ni if model_adj_ni is not None else m_ni
-        ni_diff = (
-            round((ni_for_diff / c_ni - 1.0) * 100.0, 2)
-            if (ni_for_diff is not None and _is_numeric(c_ni) and float(c_ni) > 0)
-            else None
-        )
+        rm = resolve_consensus_row_metrics(item, m_rev, m_ni)
         rows.append(
             {
                 "year": yr,
                 "model_revenue": m_rev,
-                "consensus_revenue": c_rev,
-                "revenue_diff_pct": rev_diff,
+                "consensus_revenue": rm["consensus_revenue"],
+                "revenue_diff_pct": rm["revenue_diff_pct"],
                 "model_net_income": m_ni,
-                "model_adjusted_ni": model_adj_ni,
-                "sbc_addback": sbc_add,
-                "consensus_net_income": c_ni,
+                "model_adjusted_ni": rm["model_adjusted_ni"],
+                "sbc_addback": rm["sbc_addback"],
+                "consensus_net_income": rm["consensus_net_income"],
                 "consensus_eps": item.get("eps"),
                 "consensus_ni_low": item.get("ni_low"),
                 "consensus_ni_high": item.get("ni_high"),
-                "ni_diff_pct": ni_diff,
-                "basis_aligned": basis_aligned,
-                "basis_mismatch_warning": basis_mismatch,
-                "comparison_basis": comp_basis,
+                "ni_diff_pct": rm["ni_diff_pct"],
+                "basis_aligned": rm["basis_aligned"],
+                "basis_mismatch_warning": rm["basis_mismatch_warning"],
+                "comparison_basis": rm["comparison_basis"],
                 "note": item.get("note", ""),
             }
         )
@@ -3423,9 +3790,13 @@ def _import_alt_valuations() -> Any:
 def run_model(m: Dict[str, Any], strict: bool = False, strict_depth: bool = False, strict_variant: bool = False) -> Dict[str, Any]:
     method = resolve_valuation_method(m)
     method_mismatch_msg = _check_archetype_method_alignment(m, method)
+    v_tup = parse_schema_version_tuple(m)
     depth_active = is_depth_gate_active(m, strict_depth=strict_depth)
     variant_active = is_variant_gate_active(m, strict_variant=strict_variant)
-    ver_out = "3.6" if variant_active else ("3.3" if depth_active else "3.2")
+    ver_out = "4.0" if v_tup >= (4, 0) else ("3.6" if variant_active else ("3.3" if depth_active else "3.2"))
+    valid_source_ids = {
+        str(s["id"]) for s in (m.get("sources") or []) if isinstance(s, dict) and s.get("id") is not None
+    }
     if method != "dcf":
         alt = _import_alt_valuations()
         if method == "residual_income":
@@ -3436,14 +3807,69 @@ def run_model(m: Dict[str, Any], strict: bool = False, strict_depth: bool = Fals
             res = alt.run_sotp(m, strict_depth=strict_depth)
         else:
             raise ValueError(f"不支持的 valuation_method: {method}")
-        res.setdefault("schema_version", ver_out)
+        # E2: 强制统一注入 schema_version（不再用 setdefault 被 alt_valuations 的 3.3 绕过）
+        res["schema_version"] = ver_out
         res.setdefault("valuation_method", method)
         res.setdefault("archetype", resolve_archetype(m, method))
         res.setdefault("earnings_quality", compute_earnings_quality(m))
+        warnings_alt = res.setdefault("warnings", [])
+        gov_alt = evaluate_governance_scorecard(m)
+        res["governance_summary"] = gov_alt
+        res.setdefault("raw_net_debt", res.get("net_debt", 0.0))
+        res.setdefault("cash_haircut_pct", float(gov_alt["effective_cash_haircut_pct"]) if gov_alt else 0.0)
+        res.setdefault("cash_haircut_amount", 0.0)
+        fair_anchor_alt = compute_fair_value_anchor(res, m)
+        res["fair_value_anchor"] = fair_anchor_alt
+        comps_alt = compute_trading_comps_band(m, res, anchor_val=fair_anchor_alt["value"] if v_tup >= (4, 0) else None)
+        res["comps_band"] = comps_alt
+        res["terminal_fade_check"] = None
+        res["stress_checks"] = None
+
+        # E2: 四大引擎公共 R5 同口径拦截
+        cons_alt = res.get("consensus_comparison") or []
+        mismatch_alt = [str(r["year"]) for r in cons_alt if isinstance(r, dict) and r.get("basis_mismatch_warning")]
+        if mismatch_alt:
+            msg_mm = (
+                f"一致预期口径告警：{', '.join(mismatch_alt)} 年存在 IFRS vs Non-IFRS 跨口径直接相减，"
+                "请补充 sbc_addback 或 model_adjusted_ni（仅用于利润偏差对比，严禁加回 UFCF）。"
+            )
+            if msg_mm not in warnings_alt:
+                warnings_alt.append(msg_mm)
+        rigor_alt = res.setdefault("rigor_check", {})
+        if variant_active and mismatch_alt:
+            for ck in rigor_alt.get("checks", []):
+                if ck.get("id") == "R5":
+                    ck["pass"] = False
+                    ck["detail"] = f"{ck.get('detail', '')} [跨口径未对齐: {', '.join(mismatch_alt)}]"
+            rigor_alt["score"] = sum(1 for c in rigor_alt.get("checks", []) if c.get("pass"))
+
+        # E2: 四大引擎公共 R8 预期差门禁
+        disc_alt = float(res.get("cost_of_equity_re") or res.get("wacc") or 0.0) if method == "residual_income" else float(res.get("wacc") or 0.0)
+        res_extra = res.get("sotp") if method == "sotp" else (res.get("rnpv") if method == "rnpv" else res.get("financials"))
+        vp_alt = evaluate_variant_perception(
+            m=m,
+            wacc=disc_alt,
+            reverse_implied=res.get("reverse_implied"),
+            scenarios_out=res.get("scenarios") or [],
+            weighted_summary=res.get("weighted"),
+            valid_source_ids=valid_source_ids,
+            base_mid=(res.get("valuation_range") or {}).get("base_mid"),
+            method=method,
+            res_extra=res_extra,
+            comps_band=comps_alt,
+            anchor_val=fair_anchor_alt["value"] if v_tup >= (4, 0) else None,
+        )
+        res["variant_perception_check"] = vp_alt
+        if vp_alt.get("triggered") and not vp_alt.get("passed"):
+            vp_warn = f"预期差告警（R8）：{vp_alt['detail']}"
+            if vp_warn not in warnings_alt:
+                warnings_alt.append(vp_warn)
+        apply_variant_gate_to_rigor(rigor_alt, vp_alt, variant_active)
+
         if method_mismatch_msg:
-            res.setdefault("warnings", []).append(method_mismatch_msg)
+            warnings_alt.append(method_mismatch_msg)
             if strict:
-                res.setdefault("rigor_check", {}).setdefault("blockers", []).append(method_mismatch_msg)
+                rigor_alt.setdefault("blockers", []).append(method_mismatch_msg)
         return res
 
     validate_model(m)
@@ -3569,9 +3995,44 @@ def run_model(m: Dict[str, Any], strict: bool = False, strict_depth: bool = Fals
             warnings.append(msg_mm)
 
     earnings_quality = compute_earnings_quality(m)
-    valid_source_ids = {
-        str(s["id"]) for s in (m.get("sources") or []) if isinstance(s, dict) and s.get("id") is not None
+    terminal_fade_check = compute_terminal_fade_check(m, cap_info, base_res)
+    if terminal_fade_check and terminal_fade_check.get("high_tv_tier") in ("elevated", "extreme"):
+        fd_diff = terminal_fade_check.get("fade_diff_pct")
+        fd_s = f"{fd_diff:+.1f}%" if fd_diff is not None else "N/A"
+        warnings.append(
+            f"终值衰减对照（fade_years={terminal_fade_check['fade_years_used']}）："
+            f"标准 PGM={terminal_fade_check['vps_standard']:.2f} vs 衰减版={terminal_fade_check['vps_fade']:.2f}（差异 {fd_s}）。"
+        )
+
+    stress_checks: Optional[Dict[str, Any]] = None
+    try:
+        sc_50 = run_single_dcf(m, cap_info, {"wacc_override": wacc + 0.005}, ind_res)
+        sc_150 = run_single_dcf(m, cap_info, {"wacc_override": wacc + 0.015}, ind_res)
+        v50 = float(sc_50["pgm"]["value_per_share"])
+        v150 = float(sc_150["pgm"]["value_per_share"])
+        stress_checks = {
+            "wacc_plus_50bp_vps": round(v50, 4),
+            "wacc_plus_50bp_upside_pct": round((v50 / cur_price - 1.0) * 100.0, 2) if cur_price > 0 else None,
+            "wacc_plus_150bp_vps": round(v150, 4),
+            "wacc_plus_150bp_downside_pct": round(max(0.0, -(v150 / cur_price - 1.0) * 100.0), 2) if cur_price > 0 else None,
+        }
+    except Exception:
+        stress_checks = None
+
+    # 预装配核心估值结果以计算 fair_value_anchor 与 comps_band
+    pre_res_dcf = {
+        "method_divergence_pct": method_divergence_pct,
+        "m2_is_identity_check": False,
+        "weighted": weighted_summary,
+        "base": base_res,
+        "valuation_range": {"base_mid": mid_vps, "current_price": cur_price},
+        "net_debt": net_debt,
+        "minority": minority,
     }
+    fair_value_anchor = compute_fair_value_anchor(pre_res_dcf, m)
+    anchor_for_gate = fair_value_anchor["value"] if v_tup >= (4, 0) else None
+    comps_band = compute_trading_comps_band(m, pre_res_dcf, anchor_val=anchor_for_gate)
+
     vp_check = evaluate_variant_perception(
         m=m,
         wacc=wacc,
@@ -3580,6 +4041,9 @@ def run_model(m: Dict[str, Any], strict: bool = False, strict_depth: bool = Fals
         weighted_summary=weighted_summary,
         valid_source_ids=valid_source_ids,
         base_mid=mid_vps,
+        method="dcf",
+        comps_band=comps_band,
+        anchor_val=anchor_for_gate,
     )
     if vp_check.get("triggered") and not vp_check.get("passed"):
         vp_warn = f"预期差告警（R8）：{vp_check['detail']}"
@@ -3640,6 +4104,10 @@ def run_model(m: Dict[str, Any], strict: bool = False, strict_depth: bool = Fals
         "total_debt": round(cap_info["total_debt"], 2),
         "associates": round(cap_info["associates"], 2),
         "non_operating_assets": round(cap_info["non_operating_assets"], 2),
+        "raw_net_debt": round(cap_info["raw_net_debt"], 2),
+        "cash_haircut_pct": round(cap_info["cash_haircut_pct"], 4),
+        "cash_haircut_amount": round(cap_info["cash_haircut_amount"], 2),
+        "governance_summary": cap_info["governance_summary"],
         "net_debt": round(net_debt, 2),
         "minority": round(minority, 2),
         "minority_valuation_basis": cap_info["minority_valuation_basis"],
@@ -3662,6 +4130,10 @@ def run_model(m: Dict[str, Any], strict: bool = False, strict_depth: bool = Fals
         "sensitivity_em": sens_em,
         "scenarios": scenarios_out,
         "weighted": weighted_summary,
+        "fair_value_anchor": fair_value_anchor,
+        "terminal_fade_check": terminal_fade_check,
+        "stress_checks": stress_checks,
+        "comps_band": comps_band,
         "consensus_comparison": cons_comp,
         "ytd_bridge": ytd_out,
         "sotp_cross_check": sotp_cc,
@@ -3673,23 +4145,23 @@ def run_model(m: Dict[str, Any], strict: bool = False, strict_depth: bool = Fals
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="三维股票评级体系 · 业务驱动估值引擎 v3.6（DCF / RI / rNPV / SOTP）")
+    parser = argparse.ArgumentParser(description="三维股票评级体系 · 业务驱动估值引擎 v4.0（DCF / RI / rNPV / SOTP）")
     parser.add_argument("model_json", help="输入 model.json 路径")
     parser.add_argument("-o", "--output", default=None, help="输出 dcf_result.json 路径（省略则打印到 stdout）")
     parser.add_argument(
         "--strict-rigor",
         action="store_true",
-        help="严格模式：要求 L0 得分达标（v1–3.2 须≥5/6；v3.3 须≥6/7；v3.6 须≥7/8且R1/R2/R6/R7/R8必过），未通过 exit 2 且不落盘",
+        help="严格模式：要求 L0 得分达标（v1–3.2 须≥5/6；v3.3–3.5 须≥6/7；v3.6+/v4.0 须≥7/8且R1/R2/R6/R7/R8必过），未通过 exit 2 且不落盘",
     )
     parser.add_argument(
         "--strict-depth",
         action="store_true",
-        help="启用 v3.3 研究深度硬门禁 R7（去重信源≥15/25、覆盖≥4/5类含竞品与行业、核心分部≥70%深拆、前瞻判断≥2、Biotech必配台账禁打包>10%）",
+        help="启用研究深度硬门禁 R7（去重信源≥15/25、覆盖≥4/5类含竞品与行业、核心分部≥70%深拆、前瞻判断≥2、Biotech必配台账禁打包>10%）",
     )
     parser.add_argument(
         "--strict-variant",
         action="store_true",
-        help="启用 v3.6 R8 预期差硬门禁与 R5 同口径强校验",
+        help="启用 v3.6+/v4.0 R8 预期差硬门禁与 R5 同口径强校验",
     )
     args = parser.parse_args()
 

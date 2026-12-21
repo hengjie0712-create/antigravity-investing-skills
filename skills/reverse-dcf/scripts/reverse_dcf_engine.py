@@ -128,10 +128,70 @@ def convert_from_stock_rating_model(
       - v3.x model.json + dcf_result.json（支持 composite_streams / index_index / user_funnel /
         store_rollforward / tam_share / driver_product / volume_price 等全部结构化驱动）。
     """
+    # E3: 按估值方法自动识别并安全适配非 DCF 原型（避免 KeyError: 'terminal_growth'）
+    vm_raw = str((dcf_res or {}).get("valuation_method") or m.get("valuation_method") or "").strip().lower()
+    if not vm_raw:
+        if m.get("rnpv_model"):
+            vm_raw = "rnpv"
+        elif m.get("financials_model"):
+            vm_raw = "residual_income"
+        elif m.get("sotp_model"):
+            vm_raw = "sotp"
+        else:
+            vm_raw = "dcf"
+
+    if vm_raw in ("rnpv", "sotp"):
+        return {
+            "model_type": "skipped",
+            "skipped": True,
+            "valuation_method": vm_raw,
+            "reason": "该估值方法已在主模型 reverse_implied 中内置专属反推（PoS倍数/控股折价），不适用通用 UFCF 逆向简化模型",
+            "meta": {
+                "name": m.get("name", ""),
+                "code": m.get("code", ""),
+                "price_date": m.get("price_date") or m.get("as_of") or "",
+                "current_price": m.get("current_price"),
+                "price_currency": m.get("price_currency", m.get("currency", "CNY")),
+                "valuation_method": vm_raw,
+            },
+        }
+
+    if vm_raw == "residual_income":
+        fm = m.get("financials_model") or {}
+        fin_d = (dcf_res or {}).get("financials") or {}
+        bvps = _safe_float(fin_d.get("bvps_current"), _safe_float(fm.get("bvps_current")))
+        if bvps is None or bvps <= 0:
+            sh = _safe_float(m.get("shares"), 1.0) or 1.0
+            bv0 = _safe_float(fm.get("opening_bv"), _safe_float(fm.get("base_bv"), 0.0)) or 0.0
+            bvps = bv0 / sh if sh > 0 else 1.0
+        re_ovr = _safe_float((dcf_res or {}).get("cost_of_equity_re"), _safe_float(m.get("re_override")))
+        cons_roe = _safe_float(fm.get("terminal_roe"), _safe_float(fm.get("roe_base"), 0.11)) or 0.11
+        tg_ri = _safe_float(fm.get("terminal_growth"), _safe_float(m.get("terminal_growth"), 0.03)) or 0.03
+        ri_inp: Dict[str, Any] = {
+            "model_type": "financial_ri",
+            "name": m.get("name", ""),
+            "code": m.get("code", ""),
+            "price_date": m.get("price_date") or m.get("as_of") or "",
+            "current_price": float(m["current_price"]),
+            "price_currency": m.get("price_currency", m.get("currency", "CNY")),
+            "fx_rate": float(m.get("fx_rate", 1.0)),
+            "rf": float(m.get("rf", 0.025)),
+            "erp": float(m.get("erp", 0.055)),
+            "beta": float(m.get("beta", 1.0)),
+            "size_premium": float(m.get("size_premium", 0.0)),
+            "specific_premium": float(m.get("specific_premium", 0.0)),
+            "bvps": float(bvps),
+            "consensus_roe": float(cons_roe),
+            "terminal_growth": float(tg_ri),
+        }
+        if re_ovr is not None and re_ovr > 0:
+            ri_inp["re_override"] = float(re_ovr)
+        return ri_inp
+
     base_res = (dcf_res or {}).get("base") or {}
     projs = base_res.get("projections") or []
     seg_dets = base_res.get("segment_projections") or base_res.get("segments_detail") or []
-    use_dcf_res = bool(projs) and str((dcf_res or {}).get("valuation_method") or m.get("valuation_method") or "dcf").lower() == "dcf"
+    use_dcf_res = bool(projs) and vm_raw == "dcf"
 
     segs_raw = m.get("segments", [])
     hist = m.get("historical", {}) or {}
@@ -1841,7 +1901,9 @@ def main() -> None:
         inp["horizon_mode"] = args.horizon
 
     mtype = str(inp.get("model_type", "ufcf")).lower()
-    if mtype == "financial_ri":
+    if inp.get("skipped") or mtype == "skipped":
+        res = inp
+    elif mtype == "financial_ri":
         res = run_financial_ri_reverse(inp)
     elif mtype == "commodity_reverse":
         res = run_commodity_reverse(inp)
@@ -1854,6 +1916,9 @@ def main() -> None:
         with open(args.output, "w", encoding="utf-8") as f:
             f.write(text + "\n")
         meta = res["meta"]
+        if res.get("skipped") or mtype == "skipped":
+            print(f"[reverse_dcf_engine] SKIPPED: {meta.get('name', '')} ({meta.get('code', '')}) | method={meta.get('valuation_method')} | {res.get('reason', '')}")
+            return
         print(f"[reverse_dcf_engine] OK: {meta['name']} ({meta['code']}) | mode={meta.get('horizon_mode', meta['model_type'])}")
         if mtype == "ufcf":
             sr = res["segment_reverse"]

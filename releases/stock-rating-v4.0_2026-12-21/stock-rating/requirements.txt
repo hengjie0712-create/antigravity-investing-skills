@@ -1,0 +1,6 @@
+# stock-rating v4.0 core dependencies (Python >= 3.9)
+openpyxl>=3.1.2,<4.0
+# Optional (for PDF/chart QA inspection only):
+# pypdf>=4.0
+# matplotlib>=3.8
+# pillow>=10.0

@@ -200,21 +200,31 @@ def _build_alt_consensus_sheet(
     val_mid_ref: str,
     scen_wavg_mid_ref: str,
     source_sheet_label: str,
-) -> None:
-    """通用一致预期与 YTD 桥接表（适用于金融 RI / 创新药 rNPV / 集团地产 SOTP）。"""
+    R: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """通用一致预期与 YTD 桥接表（适用于金融 RI / 创新药 rNPV / 集团地产 SOTP · v4.0 12列同口径）。"""
     name, code = M["name"], M["code"]
     unit = M.get("unit", "亿元")
     p_ccy = M.get("price_currency", M.get("currency", "CNY"))
     cons = M.get("consensus") or {}
     src_s, norm_cons_rows = dcf_engine.normalize_consensus_years(M)
     ytd = dcf_engine.normalize_ytd_bridge(M) or {}
+    cons_refs: Dict[str, Any] = {"ni_diff_cells": []}
+    proj_by_yr = {
+        int(p["year"]): p for p in ((R or {}).get("base") or {}).get("projections", []) if isinstance(p, dict) and p.get("year") is not None
+    }
+    comp_by_yr = {
+        int(c["year"]): (ci, c)
+        for ci, c in enumerate((R or {}).get("consensus_comparison") or [])
+        if isinstance(c, dict) and c.get("year") is not None
+    }
 
     banner(
         ws,
         S,
-        10,
+        12,
         f"{name}（{code}）· 市场一致预期分歧校验与 YTD 桥接",
-        f"单位：{unit} ｜ 模型列绿色跨表引用 {source_sheet_label}，偏差率与余期由活公式动态计算",
+        f"单位：{unit} ｜ 模型列绿色跨表引用 {source_sheet_label}，SBC/调整项仅用于利润同口径对照",
     )
 
     r = 4
@@ -230,12 +240,14 @@ def _build_alt_consensus_sheet(
             [
                 "年份",
                 f"模型营收({unit})",
-                f"一致预期营收({unit})",
+                f"一致营收({unit})",
                 "营收偏差(%)",
-                f"模型归母净利/净CF({unit})",
-                f"一致预期净利({unit})",
+                f"模型净利/净CF({unit})",
+                f"SBC/调整项({unit})",
+                f"同口径调整净利({unit})",
+                f"一致净利({unit})",
                 "净利偏差(%)",
-                "一致预期EPS",
+                "一致EPS",
                 "一致净利区间",
                 "分歧核心逻辑",
             ],
@@ -244,6 +256,12 @@ def _build_alt_consensus_sheet(
 
         for item in norm_cons_rows:
             yr = int(item["year"])
+            proj_y = proj_by_yr.get(yr) or {}
+            rm = dcf_engine.resolve_consensus_row_metrics(
+                item,
+                proj_y.get("revenue"),
+                proj_y.get("attributable_net_income"),
+            )
             ws.cell(r, 1, f"{yr}E").alignment, ws.cell(r, 1).font = S["al_c"], S["f_sub"]
 
             rev_ref = rev_links.get(yr)
@@ -266,24 +284,46 @@ def _build_alt_consensus_sheet(
             else:
                 _cell_set(ws, r, 5, "—", S["f_note"], S["al_c"])
 
-            c_ni = item.get("attributable_net_income")
-            if c_ni is not None:
-                _cell_set(ws, r, 6, float(c_ni), S["f_in"], S["al_r"], S["FMT_NUM"])
-                _cell_set(ws, r, 7, f'=IF(AND(ISNUMBER(E{r}),F{r}>0),E{r}/F{r}-1,"—")', S["f_calc_b"], S["al_r"], S["FMT_DIFF"])
+            sbc_v = rm["sbc_addback"]
+            raw_adj_v = float(item["model_adjusted_ni"]) if dcf_engine._is_numeric(item.get("model_adjusted_ni")) else None
+            if raw_adj_v is not None:
+                _cell_set(ws, r, 6, "—", S["f_note"], S["al_c"])
+                _cell_set(ws, r, 7, float(raw_adj_v), S["f_in"], S["al_r"], S["FMT_NUM"])
+            elif sbc_v is not None:
+                _cell_set(ws, r, 6, float(sbc_v), S["f_in"], S["al_r"], S["FMT_NUM"])
+                _cell_set(ws, r, 7, f'=IF(AND(ISNUMBER(E{r}),ISNUMBER(F{r})),E{r}+F{r},"—")', S["f_calc"], S["al_r"], S["FMT_NUM"])
             else:
                 _cell_set(ws, r, 6, "—", S["f_note"], S["al_c"])
                 _cell_set(ws, r, 7, "—", S["f_note"], S["al_c"])
 
-            if item.get("eps") is not None:
-                _cell_set(ws, r, 8, float(item["eps"]), S["f_in"], S["al_r"], S["FMT_NUM4"])
+            c_ni = item.get("attributable_net_income")
+            if c_ni is not None:
+                _cell_set(ws, r, 8, float(c_ni), S["f_in"], S["al_r"], S["FMT_NUM"])
+                _cell_set(
+                    ws,
+                    r,
+                    9,
+                    f'=IF(AND(ISNUMBER(G{r}),H{r}>0),G{r}/H{r}-1,IF(AND(ISNUMBER(E{r}),H{r}>0),E{r}/H{r}-1,"—"))',
+                    S["f_calc_b"],
+                    S["al_r"],
+                    S["FMT_DIFF"],
+                )
+                if yr in comp_by_yr and comp_by_yr[yr][1].get("ni_diff_pct") is not None:
+                    cons_refs["ni_diff_cells"].append((comp_by_yr[yr][0], yr, f"I{r}"))
             else:
                 _cell_set(ws, r, 8, "—", S["f_note"], S["al_c"])
+                _cell_set(ws, r, 9, "—", S["f_note"], S["al_c"])
+
+            if item.get("eps") is not None:
+                _cell_set(ws, r, 10, float(item["eps"]), S["f_in"], S["al_r"], S["FMT_NUM4"])
+            else:
+                _cell_set(ws, r, 10, "—", S["f_note"], S["al_c"])
 
             lo, hi = item.get("ni_low"), item.get("ni_high")
             rng_s = f"{lo:.2f} ~ {hi:.2f}" if (lo is not None and hi is not None) else "—"
-            _cell_set(ws, r, 9, rng_s, S["f_note"], S["al_c"])
-            ws.cell(r, 10, str(item.get("note", ""))[:800]).font = S["f_note"]
-            style_row(ws, S, r, 10)
+            _cell_set(ws, r, 11, rng_s, S["f_note"], S["al_c"])
+            ws.cell(r, 12, str(item.get("note", ""))[:800]).font = S["f_note"]
+            style_row(ws, S, r, 12)
             r += 1
 
         if cons.get("target_price_consensus") is not None:
@@ -301,8 +341,9 @@ def _build_alt_consensus_sheet(
             else:
                 _cell_set(ws, r, 8, "—", S["f_note"], S["al_c"])
                 _cell_set(ws, r, 9, "—", S["f_note"], S["al_c"])
+            ws.merge_cells(start_row=r, start_column=10, end_row=r, end_column=12)
             ws.cell(r, 10, str(cons.get("target_price_note", ""))[:800]).font = S["f_note"]
-            style_row(ws, S, r, 10, fill_key="fill_key")
+            style_row(ws, S, r, 12, fill_key="fill_key")
             r += 1
         r += 1
 
@@ -314,7 +355,8 @@ def _build_alt_consensus_sheet(
         tgt_hdr = f"全年模型预测({target_yr}E)" if has_model_yr else f"全年一致/基准目标({target_yr}E)"
         ws.cell(r, 1, f"二、YTD 已披露业绩与隐含余期桥接（{target_yr}E ｜ {period}）").font = S["f_sec"]
         r += 1
-        tbl_hdr(ws, S, r, ["核心科目", tgt_hdr, f"YTD 实际({period})", "隐含余期(全年−YTD)", "YTD 完成度(%)", "季节性与合理性说明"])
+        tbl_hdr(ws, S, r, ["核心科目", tgt_hdr, f"YTD 实际({period})", "隐含余期(全年−YTD)", "YTD 完成度(%)", "季节性与合理性说明", "", "", "", "", "", ""])
+        ws.merge_cells(start_row=r, start_column=6, end_row=r, end_column=12)
         r += 1
 
         fallback_rev = ytd.get("full_year_target_revenue")
@@ -342,15 +384,17 @@ def _build_alt_consensus_sheet(
                 _cell_set(ws, r, 3, float(act_v), S["f_in"], S["al_r"], S["FMT_NUM"])
                 _cell_set(ws, r, 4, "—", S["f_note"], S["al_c"])
                 _cell_set(ws, r, 5, "—", S["f_note"], S["al_c"])
+                ws.merge_cells(start_row=r, start_column=6, end_row=r, end_column=12)
                 ws.cell(r, 6, str(ytd.get("note", ""))[:800]).font = S["f_note"]
-                style_row(ws, S, r, 6)
+                style_row(ws, S, r, 12)
                 r += 1
                 continue
             _cell_set(ws, r, 3, float(act_v), S["f_in"], S["al_r"], S["FMT_NUM"])
             _cell_set(ws, r, 4, f"=B{r}-C{r}", S["f_calc_b"], S["al_r"], S["FMT_NUM"])
             _cell_set(ws, r, 5, f"=IF(B{r}>0,C{r}/B{r},0)", S["f_calc"], S["al_r"], S["FMT_PCT"])
+            ws.merge_cells(start_row=r, start_column=6, end_row=r, end_column=12)
             ws.cell(r, 6, str(ytd.get("note", ""))[:800]).font = S["f_note"]
-            style_row(ws, S, r, 6)
+            style_row(ws, S, r, 12)
             r += 1
         r += 1
 
@@ -359,7 +403,9 @@ def _build_alt_consensus_sheet(
     if isinstance(brokers, list) and brokers:
         ws.cell(r, 1, "三、卖方券商最新观点与盈利预测明细").font = S["f_sec"]
         r += 1
-        tbl_hdr(ws, S, r, ["券商机构", "报告日期", "评级", f"目标价({p_ccy})", "关键预测/营收净利", "核心观点摘要", "", "", "", ""])
+        tbl_hdr(ws, S, r, ["券商机构", "报告日期", "评级", f"目标价({p_ccy})", "关键预测/营收净利", "", "核心观点摘要", "", "", "", "", ""])
+        ws.merge_cells(start_row=r, start_column=5, end_row=r, end_column=6)
+        ws.merge_cells(start_row=r, start_column=7, end_row=r, end_column=12)
         r += 1
         for bk in brokers:
             if not isinstance(bk, dict):
@@ -372,13 +418,15 @@ def _build_alt_consensus_sheet(
                 _cell_set(ws, r, 4, float(tp_v), S["f_in"], S["al_r"], S["FMT_PX"])
             else:
                 _cell_set(ws, r, 4, "—", S["f_note"], S["al_c"])
+            ws.merge_cells(start_row=r, start_column=5, end_row=r, end_column=6)
             ws.cell(r, 5, str(bk.get("forecast_summary") or "")).font = S["f_calc"]
-            ws.merge_cells(start_row=r, start_column=6, end_row=r, end_column=10)
-            ws.cell(r, 6, str(bk.get("thesis") or bk.get("note") or "")[:800]).font = S["f_note"]
-            style_row(ws, S, r, 10)
+            ws.merge_cells(start_row=r, start_column=7, end_row=r, end_column=12)
+            ws.cell(r, 7, str(bk.get("thesis") or bk.get("note") or "")[:800]).font = S["f_note"]
+            style_row(ws, S, r, 12)
             r += 1
 
-    set_widths(ws, [16, 15, 15, 13, 16, 15, 13, 13, 16, 38])
+    set_widths(ws, [15, 13, 13, 11.5, 13, 12.5, 14, 13, 11.5, 11, 14, 30])
+    return cons_refs
 
 
 def _build_alt_guide_sheet(
@@ -408,7 +456,7 @@ def _build_alt_guide_sheet(
         S,
         6,
         f"{name}（{code}）· 机构级 {n_sheets}-Sheet {method_subtitle}",
-        f"stock-rating v3.1 自动生成 ｜ 覆盖状态：{cov_status} ｜ 基准日：{price_date} ｜ 蓝=输入、黑=同表公式、绿=跨表链接 ｜ 全表 0 硬编码计算结果",
+        f"stock-rating v{R.get('schema_version', '4.0')} 自动生成 ｜ 覆盖状态：{cov_status} ｜ 基准日：{price_date} ｜ 蓝=输入、黑=同表公式、绿=跨表链接 ｜ 全表 0 硬编码计算结果",
     )
 
     r = 4
@@ -502,9 +550,11 @@ def _build_alt_guide_sheet(
     ws.cell(
         r,
         1,
-        f"三、L0 建模扎实度 6 项质检仪表面板：{score}/{mx}（{grade}）｜ valuation_method={R.get('valuation_method')}",
+        f"三、L0 建模扎实度 {mx} 项质检仪表面板：{score}/{mx}（{grade}）｜ valuation_method={R.get('valuation_method')}",
     ).font = S["f_sec"]
     r += 1
+    gate_reqs = dict(gate_reqs)
+    gate_reqs.setdefault("R8", "极端偏离触发时须补齐 variant_perception 预期差三问与证伪催化（v3.6+/v4.0必过）")
     tbl_hdr(ws, S, r, ["质检编号", "扎实度维度", "状态", "量化覆盖 / 核验明细", "门禁要求", "备注"])
     r += 1
     for ck in rigor.get("checks", []):
@@ -1788,7 +1838,7 @@ def build_residual_income_wb(M: Dict[str, Any], out_path: str, manifest_path: Op
         rev_links = {y: f"{drv_q}!{col}{drv['r_rev']}" for y, col in drv["year_to_col"].items()}
         ni_links = {y: f"{eq_q}!{col}{eq['r_ani']}" for y, col in eq["year_to_col"].items()}
         gp_links = {y: f"{drv_q}!{col}{drv['r_ppop']}" for y, col in drv["year_to_col"].items()} if drv.get("r_ppop") else None
-        _build_alt_consensus_sheet(
+        cons_refs = _build_alt_consensus_sheet(
             ws_cons,
             M,
             S,
@@ -1798,6 +1848,7 @@ def build_residual_income_wb(M: Dict[str, Any], out_path: str, manifest_path: Op
             f"估值汇总!D{val['r_vps']}",
             f"Scenarios!{scen['wavg_mid_cell']}" if scen.get("wavg_mid_cell") else "",
             "金融核心驱动与ROE / 权益与剩余收益",
+            R=R,
         )
 
     build_historical_and_sources(ws_hist, ws_src, M, S)
@@ -1890,6 +1941,9 @@ def build_residual_income_wb(M: Dict[str, Any], out_path: str, manifest_path: Op
             checks.append({"name": "敏感性中心格 (退出P/B+DDM)", "sheet": "Sensitivity", "cell": sens["em_base_cell"], "must_be_formula": True, "mirror_path": "base.em.value_per_share", "decimals": 4})
         if (R.get("reverse_implied") or {}).get("implied_re") is not None:
             checks.append({"name": "现价隐含股权成本 re [外部反推快照]", "sheet": "估值汇总", "cell": f"B{val['r_ire']}", "must_be_formula": False, "mirror_path": "reverse_implied.implied_re", "decimals": 6, "optional": True})
+        if ws_cons is not None:
+            for c_idx, yr, cell_ref in (cons_refs or {}).get("ni_diff_cells") or []:
+                checks.append({"name": f"一致预期净利偏差 ({yr}E)", "sheet": "一致预期与校验", "cell": cell_ref, "must_be_formula": True, "mirror_path": f"consensus_comparison[{c_idx}].ni_diff_pct", "mirror_scale": 0.01, "decimals": 4, "rel_tol_pct": 0.25, "abs_tol": 0.0005})
         _write_alt_manifest(manifest_path, "residual_income", checks)
 
     rigor = R["rigor_check"]
@@ -3344,7 +3398,7 @@ def build_rnpv_wb(M: Dict[str, Any], out_path: str, manifest_path: Optional[str]
             if ass.get("has_acct_ni")
             else {}
         )
-        _build_alt_consensus_sheet(
+        cons_refs = _build_alt_consensus_sheet(
             ws_cons,
             M,
             S,
@@ -3354,6 +3408,7 @@ def build_rnpv_wb(M: Dict[str, Any], out_path: str, manifest_path: Optional[str]
             f"估值汇总!D{val['r_vps']}",
             f"Scenarios!{scen['wavg_mid_cell']}" if scen.get("wavg_mid_cell") else "",
             "研发管线与rNPV",
+            R=R,
         )
 
     build_historical_and_sources(ws_hist, ws_src, M, S)
@@ -3459,6 +3514,9 @@ def build_rnpv_wb(M: Dict[str, Any], out_path: str, manifest_path: Optional[str]
             checks.append({"name": "现价隐含 WACC [外部反推快照]", "sheet": "估值汇总", "cell": f"B{val['r_iw']}", "must_be_formula": False, "mirror_path": "reverse_implied.implied_wacc", "decimals": 6, "optional": True})
         if (R.get("reverse_implied") or {}).get("implied_pos_multiplier") is not None:
             checks.append({"name": "现价隐含 PoS 乘数 [外部反推快照]", "sheet": "估值汇总", "cell": f"B{val['r_ipos']}", "must_be_formula": False, "mirror_path": "reverse_implied.implied_pos_multiplier", "decimals": 4, "optional": True})
+        if ws_cons is not None:
+            for c_idx, yr, cell_ref in (cons_refs or {}).get("ni_diff_cells") or []:
+                checks.append({"name": f"一致预期净利偏差 ({yr}E)", "sheet": "一致预期与校验", "cell": cell_ref, "must_be_formula": True, "mirror_path": f"consensus_comparison[{c_idx}].ni_diff_pct", "mirror_scale": 0.01, "decimals": 4, "rel_tol_pct": 0.25, "abs_tol": 0.0005})
         _write_alt_manifest(manifest_path, "rnpv", checks)
 
     rigor = R["rigor_check"]
@@ -4550,7 +4608,7 @@ def build_sotp_wb(M: Dict[str, Any], out_path: str, manifest_path: Optional[str]
     if ws_cons is not None:
         rev_links = {yr: f"Assumptions!B{rr}" for yr, rr in ass["proj_rows"].items()}
         ni_links = {yr: f"Assumptions!C{rr}" for yr, rr in ass["proj_rows"].items()}
-        _build_alt_consensus_sheet(
+        cons_refs = _build_alt_consensus_sheet(
             ws_cons,
             M,
             S,
@@ -4560,6 +4618,7 @@ def build_sotp_wb(M: Dict[str, Any], out_path: str, manifest_path: Optional[str]
             f"估值汇总!D{val['r_vps']}",
             f"Scenarios!{scen['wavg_mid_cell']}" if scen.get("wavg_mid_cell") else "",
             "Assumptions（集团合并摘要预测）",
+            R=R,
         )
 
     build_historical_and_sources(ws_hist, ws_src, M, S)
@@ -4659,6 +4718,9 @@ def build_sotp_wb(M: Dict[str, Any], out_path: str, manifest_path: Optional[str]
             checks.append({"name": "敏感性中心格 (基准SOTP)", "sheet": "Sensitivity", "cell": sens["pgm_base_cell"], "must_be_formula": True, "mirror_path": "base.pgm.value_per_share", "decimals": 4})
         if sens.get("em_base_cell"):
             checks.append({"name": "敏感性中心格 (方法2 SOTP)", "sheet": "Sensitivity", "cell": sens["em_base_cell"], "must_be_formula": True, "mirror_path": "base.em.value_per_share", "decimals": 4})
+        if ws_cons is not None:
+            for c_idx, yr, cell_ref in (cons_refs or {}).get("ni_diff_cells") or []:
+                checks.append({"name": f"一致预期净利偏差 ({yr}E)", "sheet": "一致预期与校验", "cell": cell_ref, "must_be_formula": True, "mirror_path": f"consensus_comparison[{c_idx}].ni_diff_pct", "mirror_scale": 0.01, "decimals": 4, "rel_tol_pct": 0.25, "abs_tol": 0.0005})
         _write_alt_manifest(manifest_path, "sotp", checks)
 
     rigor = R["rigor_check"]

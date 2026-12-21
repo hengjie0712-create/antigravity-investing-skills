@@ -21,6 +21,7 @@ from dcf_engine import (
     compute_industry_model,
     compute_research_depth,
     compute_sotp_cross_check,
+    evaluate_governance_scorecard,
     compute_wacc_and_net_debt,
     compute_ytd_bridge,
     deviation_assessment,
@@ -103,7 +104,18 @@ def _compute_safe_cap_info(
         non_op_assets = float(cs.get("non_operating_assets", 0.0))
         minority = float(cs.get("minority", 0.0))
         minority_basis = str(cs.get("minority_valuation_basis", "book"))
-        net_debt = total_debt - total_cash - associates - non_op_assets
+        raw_net_debt = total_debt - total_cash - associates - non_op_assets
+        gov_summary = evaluate_governance_scorecard(m)
+        cash_haircut_pct = float(gov_summary["effective_cash_haircut_pct"]) if gov_summary else 0.0
+        if cash_haircut_pct > 0.0:
+            if raw_net_debt < 0.0:
+                cash_haircut_amount = (-raw_net_debt) * cash_haircut_pct
+            else:
+                cash_haircut_amount = non_op_assets * cash_haircut_pct
+            net_debt = raw_net_debt + cash_haircut_amount
+        else:
+            cash_haircut_amount = 0.0
+            net_debt = raw_net_debt
 
         mc = _compute_dual_listing_mktcap(m)
         total_cap = mc["equity_mkt_cap_rep"] + total_debt
@@ -134,6 +146,10 @@ def _compute_safe_cap_info(
             "total_debt": total_debt,
             "associates": associates,
             "non_operating_assets": non_op_assets,
+            "raw_net_debt": raw_net_debt,
+            "cash_haircut_pct": cash_haircut_pct,
+            "cash_haircut_amount": cash_haircut_amount,
+            "governance_summary": gov_summary,
             "net_debt": net_debt,
             "minority": minority,
             "minority_valuation_basis": minority_basis,
@@ -1175,7 +1191,7 @@ def run_residual_income(m: Dict[str, Any], strict_depth: bool = False) -> Dict[s
     clean_ind = {k: v for k, v in ind_res.items() if not k.startswith("_")} if ind_res is not None else None
 
     return {
-        "schema_version": "3.3" if depth_active else "3.2",
+        "schema_version": "4.0",
         "valuation_method": "residual_income",
         "archetype": "financials",
         "coverage_status": coverage_status,
@@ -2186,7 +2202,7 @@ def run_rnpv(m: Dict[str, Any], strict_depth: bool = False) -> Dict[str, Any]:
     clean_ind = {k: v for k, v in ind_res.items() if not k.startswith("_")} if ind_res is not None else None
 
     return {
-        "schema_version": "3.3" if depth_active else "3.2",
+        "schema_version": "4.0",
         "valuation_method": "rnpv",
         "archetype": "biotech_pipeline",
         "coverage_status": "full",
@@ -2229,6 +2245,9 @@ def run_rnpv(m: Dict[str, Any], strict_depth: bool = False) -> Dict[str, Any]:
         "total_debt": round(cap_info["total_debt"], 2),
         "associates": round(cap_info["associates"], 2),
         "non_operating_assets": round(cap_info["non_operating_assets"], 2),
+        "raw_net_debt": round(cap_info.get("raw_net_debt", cap_info["net_debt"]), 2),
+        "cash_haircut_pct": round(cap_info.get("cash_haircut_pct", 0.0), 4),
+        "cash_haircut_amount": round(cap_info.get("cash_haircut_amount", 0.0), 2),
         "net_debt": round(cap_info["net_debt"], 2),
         "minority": round(cap_info["minority"], 2),
         "minority_valuation_basis": cap_info["minority_valuation_basis"],
@@ -3113,7 +3132,7 @@ def run_sotp(m: Dict[str, Any], strict_depth: bool = False) -> Dict[str, Any]:
 
     is_peer = sotp_d["method2_mode"] == "peer_multiple"
     return {
-        "schema_version": "3.3" if depth_active else "3.2",
+        "schema_version": "4.0",
         "valuation_method": "sotp",
         "archetype": "sotp_rnav",
         "coverage_status": coverage_status,
@@ -3156,6 +3175,9 @@ def run_sotp(m: Dict[str, Any], strict_depth: bool = False) -> Dict[str, Any]:
         "total_debt": round(cap_info["total_debt"], 2),
         "associates": round(cap_info["associates"], 2),
         "non_operating_assets": round(cap_info["non_operating_assets"], 2),
+        "raw_net_debt": round(cap_info.get("raw_net_debt", sotp_d["group_net_debt"]), 2),
+        "cash_haircut_pct": round(cap_info.get("cash_haircut_pct", 0.0), 4),
+        "cash_haircut_amount": round(cap_info.get("cash_haircut_amount", 0.0), 2),
         "net_debt": round(sotp_d["group_net_debt"], 2),
         "minority": round(sotp_d["top_level_minority"], 2),
         "minority_valuation_basis": cap_info["minority_valuation_basis"],

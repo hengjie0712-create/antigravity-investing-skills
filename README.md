@@ -12,7 +12,7 @@
 
 | 类别 | 仓库路径 | 源路径 | 说明 |
 |---|---|---|---|
-| **核心投研技能** | `skills/stock-rating/` | `01_公司研究/.agents/skills/stock-rating/` | 全行业三维股票评级与四引擎活公式估值闭环（当前基线 **v3.6**） |
+| **核心投研技能** | `skills/stock-rating/` | `01_公司研究/.agents/skills/stock-rating/` | 全行业三维股票评级与四引擎活公式估值闭环（当前基线 **v4.0**） |
 | **逆向估值技能** | `skills/reverse-dcf/` | `01_公司研究/.agents/skills/reverse-dcf/` | 业务视角逆向 DCF 与现价隐含预期拆解（支持 5Y/10Y Fade/金融 RI/周期资源） |
 | **三表建模技能** | `skills/cas-3-statement-model/` | `01_公司研究/.agents/skills/cas-3-statement-model/` | 独立 CAS 三表联动 Excel 模型与会计准则差异口径 |
 | **财报跟踪技能** | `skills/earnings-and-thesis/` | `01_公司研究/.agents/skills/earnings-and-thesis/` | A/H 股业绩前瞻、财报点评与 KD 核心逻辑跟踪 |
@@ -27,6 +27,7 @@
 
 | 版本标签 | 冻结目录 | 日期 | 备注 |
 |---|---|---|---|
+| **`stock-rating-v4.0`** | `releases/stock-rating-v4.0_2026-12-21/` | 2026-12-21 | 四引擎统一 v4.0 + `fair_value_anchor` + 治理折价 + `rating_evidence` + Red Team + 黄金回归测试集（10/10 PASS） |
 | **`stock-rating-v3.6`** | `releases/stock-rating-v3.6_2026-12-21/` | 2026-12-21 | 升级 v4.0 前的完整基线快照（含 v3.5 与 v3.6 两轮评估报告） |
 
 ---

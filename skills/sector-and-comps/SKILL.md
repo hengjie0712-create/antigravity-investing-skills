@@ -8,8 +8,8 @@ description: "A/H-share and global sector deep-dive overview, competitive landsc
 统一承接**行业全景深度研究、竞争格局拆解与机构级可比公司估值表（Trading Comps）**，融合原 `competitive-analysis` 与中英文 `comps-analysis` / `sector-overview` 的核心方法论（原外部插件已归档停用）。
 
 > **职责与写权限边界**：
-> - 负责**多公司横向对比、行业/赛道格局与独立相对估值倍数表**（注：若作为单公司六件套研究内的可比估值子章节，由 `stock-rating` 内部完成）。
-> - 单公司深度 DCF 建模、康曼德三维评级（`S/A/B/C × 1-5 × K/M/D`）与六件套交付转交 `stock-rating`；现价隐含预期反解转交 `reverse-dcf`。
+> - 负责**多公司横向对比、行业/赛道格局与独立相对估值倍数表**（注：若作为单公司轻量化五件套研究内的可比估值子章节，由 `stock-rating` 内部完成）。
+> - 单公司深度 DCF 建模、三维股票评级（`S/A/B/C × 1-5 × K/M/D`）与轻量化五件套交付转交 `stock-rating`；现价隐含预期反解转交 `reverse-dcf`。
 > - **对 `stock-rating` 核心资产严格只读**：不得覆盖 `01_公司研究/<公司名>/_data/model.json`、`数字底稿.md`、官方 DCF/评级快照。
 
 ## 配套参考
@@ -33,7 +33,7 @@ description: "A/H-share and global sector deep-dive overview, competitive landsc
 3. **构建全活公式 Excel（推荐 `Comps_<行业或标的>_<YYYY-MM-DD>.xlsx`）**：
    - 严格遵守 [references/comps-excel-standard.md](./references/comps-excel-standard.md)：所有衍生指标（毛利率、EV、PE、PB、PS、EV/Sales、EV/EBITDA、中位数/75分位/25分位/均值）**一律写 Excel 公式**，绝不硬编码；
    - 每个硬编码输入单元格附来源批注；
-   - 经 LibreOffice 重算（或调用 `/Users/hengjie/Documents/投研工作台/01_公司研究/.agents/skills/stock-rating/scripts/audit_xlsx.py --recalc --sanitize`）确认 0 公式报错。
+   - 经 LibreOffice 重算（或调用 `${STOCK_RATING_PY:-.venv/bin/python3} .agents/skills/stock-rating/scripts/audit_xlsx.py <输出文件>.xlsx --recalc --sanitize`）确认 0 公式报错。
 4. **输出洞察摘要**：解释标的相对中位数**溢价/折价的真实驱动**（增速/ROE/壁垒/流动性/国企折价/题材），给出隐含估值区间（25 分位 – 中位数 – 75 分位）。
 
 ### Mode B：竞争格局与定位分析（Competitive Landscape）

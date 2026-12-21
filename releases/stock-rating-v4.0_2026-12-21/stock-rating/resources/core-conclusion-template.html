@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{COMPANY_NAME}}（{{TICKER}}）核心结论 · 三维股票评级 {{RATING_CODE}}</title>
+<!-- 离线优先：默认由 render_core_html.py 自动内联 resources/echarts.min.js；无内联时回退同目录或 CDN -->
+{{ECHARTS_SCRIPT_TAG}}
+<style>
+  :root{
+    --bg:#F4F5F7; --card:#FFFFFF; --line:#E3E5E8;
+    --ink:#16181D; --ink2:#5A6069; --ink3:#8A9099;
+    --up:#C0392B; --up-bg:#FBEEEC; --down:#1E8449; --down-bg:#EAF5EE;
+    --accent:#1F4E79; --accent-bg:#EDF3F9; --warn:#8A6100; --warn-bg:#FDF4E0;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font-family:"PingFang SC","Microsoft YaHei","Hiragino Sans GB",system-ui,-apple-system,"Segoe UI",sans-serif;
+       font-size:14px;line-height:1.7;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1120px;margin:0 auto;padding:28px 24px 64px}
+  h1{font-size:24px;font-weight:600;margin:0 0 4px}
+  h2{font-size:17px;font-weight:600;margin:34px 0 12px;padding-left:10px;border-left:3px solid var(--accent)}
+  h3{font-size:14px;font-weight:600;margin:18px 0 8px}
+  p{margin:8px 0}
+  .sub{color:var(--ink2);font-size:13px;margin:0}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px}
+  .hero{padding:22px 24px}
+  .heroTop{display:flex;flex-wrap:wrap;gap:16px;align-items:baseline;justify-content:space-between}
+  .ratingTag{display:inline-flex;align-items:baseline;gap:8px;background:var(--accent);color:#fff;
+             border-radius:8px;padding:6px 14px;font-size:18px;font-weight:600;letter-spacing:.5px}
+  .ratingTag small{font-size:11px;font-weight:400;opacity:.85}
+  .alert-warn{background:var(--warn-bg);border:1px solid #E8C56A;border-left:4px solid var(--warn);
+              color:#5D4200;border-radius:8px;padding:10px 14px;margin-top:14px;font-size:13px}
+  .alert-warn b{color:#4A3400}
+  .kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-top:18px}
+  .kpi{background:var(--bg);border-radius:8px;padding:12px 14px}
+  .kpi .lab{font-size:12px;color:var(--ink2);margin-bottom:4px}
+  .kpi .val{font-size:20px;font-weight:600;line-height:1.25;font-variant-numeric:tabular-nums}
+  .kpi .note{font-size:11px;color:var(--ink3);margin-top:2px}
+  .up{color:var(--up)} .down{color:var(--down)} .acc{color:var(--accent)}
+  .lead{background:var(--accent-bg);border-left:3px solid var(--accent);border-radius:0 8px 8px 0;
+        padding:12px 16px;margin:16px 0 0;font-size:14px}
+  table{width:100%;border-collapse:collapse;font-size:13px;background:var(--card)}
+  th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+  th{background:#F0F2F5;font-weight:600}
+  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+  .tblwrap{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  .chartbox{height:380px;width:100%}
+  .chartbox.tall{height:420px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  .badge{display:inline-block;border-radius:6px;padding:2px 8px;font-size:12px;font-weight:600}
+  .b-ok{background:var(--down-bg);color:var(--down)}
+  .b-no{background:var(--up-bg);color:var(--up)}
+  .b-warn{background:var(--warn-bg);color:var(--warn)}
+  .b-info{background:var(--accent-bg);color:var(--accent)}
+  .pills{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+  .pill{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:12px;background:#FAFBFC}
+  .strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-top:14px}
+  .strip-item{background:var(--bg);border-radius:8px;padding:10px 12px}
+  .strip-item .lab{font-size:11px;color:var(--ink2)}
+  .strip-item .val{font-size:16px;font-weight:600;margin-top:2px;font-variant-numeric:tabular-nums}
+  .scroll-x{overflow-x:auto}
+  .cell-hi{background:#EAF5EE;color:#145A32;font-weight:600}
+  .cell-lo{background:#FBEEEC;color:#922B21}
+  .cell-base{outline:2px solid var(--accent);font-weight:700}
+  .note{font-size:12px;color:var(--ink2);margin-top:8px}
+  .biz-panel-wrap{margin-top:18px}
+  .biz-panel-head{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;
+                  padding:10px 14px;background:#F7F8FA;border-bottom:1px solid var(--line)}
+  .biz-panel-title{font-weight:600;font-size:13px;color:var(--ink)}
+  .dd-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:0}
+  .dd-tab{border:1px solid var(--line);background:var(--card);color:var(--ink2);border-radius:999px;
+          padding:4px 12px;font-size:12px;font-weight:600;cursor:pointer;transition:all .15s}
+  .dd-tab:hover{border-color:var(--accent);color:var(--accent)}
+  .dd-tab.active{background:var(--accent);border-color:var(--accent);color:#fff}
+  .dd-pane{padding:0}
+  .dd-pane-pad{padding:14px 16px}
+  .dd-card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin-top:14px}
+  .dd-link{background:none;border:0;padding:0;margin:0;color:var(--accent);font:inherit;font-weight:600;
+           cursor:pointer;text-align:left;text-decoration:none}
+  .dd-link:hover{text-decoration:underline}
+  .dd-ev-sub{font-size:11px;color:var(--ink3);font-weight:400;margin-top:2px;font-variant-numeric:tabular-nums}
+  .dd-head{display:flex;flex-wrap:wrap;gap:10px;align-items:baseline;justify-content:space-between;
+           padding-bottom:10px;border-bottom:1px solid var(--line)}
+  .dd-head h3{margin:0;font-size:15px;color:var(--accent)}
+  .dd-metrics{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--ink2);font-variant-numeric:tabular-nums}
+  .dd-metrics b{color:var(--ink)}
+  .dd-essence{background:var(--accent-bg);border-left:3px solid var(--accent);border-radius:0 8px 8px 0;
+              padding:10px 14px;margin:12px 0;font-size:13px;line-height:1.65}
+  .dd-sub{margin-top:14px}
+  .dd-sub h4{margin:0 0 6px;font-size:13px;font-weight:600;color:var(--ink)}
+  .dd-pane-pad table,.dd-card table{font-size:12px}
+  .dd-pane-pad th,.dd-pane-pad td,.dd-card th,.dd-card td{padding:6px 8px}
+  .dd-hidden{display:none}
+  .dd-mini-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:12px}
+  .dd-sotp-imp{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;padding:12px 14px;
+               background:#F7F9FC;border-top:1px solid var(--line)}
+  .dd-sotp-imp .lab{font-size:11px;color:var(--ink2)}
+  .dd-sotp-imp .val{font-size:16px;font-weight:700;font-variant-numeric:tabular-nums;margin-top:2px}
+  .diag-wrap{margin-top:24px}
+  .diag-btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--card);
+            color:var(--ink2);border-radius:8px;padding:7px 14px;font-size:12px;font-weight:600;cursor:pointer;transition:all .15s}
+  .diag-btn:hover{border-color:var(--accent);color:var(--accent)}
+  .diag-body{margin-top:10px}
+  .fin-collapse{margin-top:12px;border:1px solid var(--line);border-radius:8px;background:#FAFBFC;padding:6px 12px}
+  .fin-collapse summary{cursor:pointer;font-size:12px;font-weight:600;color:var(--ink2);user-select:none}
+  .fin-collapse[open] summary{margin-bottom:8px;color:var(--accent)}
+  .vp-card{border-left:4px solid var(--accent)}
+  .vp-card.vp-warn{border-left-color:var(--warn)}
+  .eq-pills{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+  .rating-wide-grid{display:grid;grid-template-columns:1.35fr 1fr;gap:22px;align-items:start}
+  ul{margin:8px 0 8px 18px;padding:0} li{margin:5px 0}
+  .foot{margin-top:36px;font-size:12px;color:var(--ink3);border-top:1px solid var(--line);padding-top:14px}
+  @media (max-width:860px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.grid2,.dd-mini-grid,.rating-wide-grid{grid-template-columns:1fr}}
+  @media print{body{background:#fff}.card,.tblwrap,.dd-card{break-inside:avoid;border-color:#ccc}.dd-hidden{display:block!important}.dd-tabs,.diag-btn{display:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>{{COMPANY_NAME}}（{{TICKER}}）· 核心结论</h1>
+  <p class="sub">三维股票评级体系 ｜ 行情截至 <b>{{PRICE_DATE}} 收盘</b>，财务截至 {{FIN_DATE}} ｜ 估值口径 <b>{{VALUATION_CCY}}</b>（{{FX_NOTE}}）｜ 评级置信度：<b>{{CONFIDENCE}}</b>{{RIGOR_BADGE_HTML}}</p>
+
+  {{COVERAGE_BANNER_HTML}}
+
+  <!-- 首屏 Hero -->
+  <div class="card hero" style="margin-top:16px">
+    <div class="heroTop">
+      <div>
+        <div class="ratingTag">{{RATING_CODE}} <small>公司评级 {{COMPANY_GRADE}} · 数字评级 {{SIZE_GRADE}} · 策略评级 {{STRATEGY_GRADE}}</small></div>
+        <p class="sub" style="margin-top:8px">投研信号：<b>{{ACTION_SIGNAL}}</b> ｜ 速度等级 {{SPEED_GRADE}}{{VETO_NOTE_HTML}}</p>
+      </div>
+      <div style="text-align:right">
+        <p class="sub">四维共振</p>
+        <div style="font-size:22px;font-weight:600;color:var(--warn)">{{RESONANCE_SCORE}}</div>
+        <p class="sub">{{RESONANCE_ACTION}}</p>
+      </div>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi"><div class="lab">现价（{{PRICE_CCY}}）</div><div class="val">{{CURRENT_PRICE}}</div><div class="note">{{PRICE_SUBNOTE}}</div></div>
+      <div class="kpi"><div class="lab">{{VAL_MID_LABEL}}（{{PRICE_CCY}}）</div><div class="val acc">{{DCF_MID}}</div><div class="note">{{DCF_SUBNOTE}}</div></div>
+      <div class="kpi"><div class="lab">{{VAL_DEV_LABEL}}</div><div class="val {{DEVIATION_CLASS}}">{{DEVIATION_PCT}}</div><div class="note">{{DEVIATION_SUBNOTE}}</div></div>
+      <div class="kpi"><div class="lab">{{KPI4_LABEL}}</div><div class="val">{{FORWARD_PE}}</div><div class="note">{{PE_SUBNOTE}}</div></div>
+      <div class="kpi"><div class="lab">{{KPI5_LABEL}}</div><div class="val">{{KPI5_VAL}}</div><div class="note">{{KPI5_SUBNOTE}}</div></div>
+    </div>
+
+    <div class="lead">
+      <b>一句话主逻辑：</b>{{ONE_LINE_THESIS}}
+    </div>
+  </div>
+
+  <!-- 一、估值锚 -->
+  <h2>一、估值锚：三情景概率加权</h2>
+  <div class="card">
+    <div id="chart-scenarios" class="chartbox tall"></div>
+    <p class="note">{{SCENARIO_NOTE}}</p>
+    {{DIVERGENCE_BANNER_HTML}}
+  </div>
+
+  <!-- 二、走势归因与市场叙事 -->
+  <h2>二、近期走势归因与市场叙事</h2>
+  <div class="card">
+    <div id="chart-kline" class="chartbox tall"></div>
+    <p class="note">{{KLINE_NOTE}}</p>
+  </div>
+  <div class="grid2" style="margin-top:18px">
+    <div class="card">
+      <h3>主导叙事：{{NARRATIVE_TITLE}}</h3>
+      {{NARRATIVE_HTML}}
+    </div>
+    <div class="card">
+      <h3>叙事 → 评级映射</h3>
+      {{NARRATIVE_MAPPING_HTML}}
+    </div>
+  </div>
+
+  <!-- 三、四变量评估 -->
+  <h2>三、四变量评估（投资速度 = 空间 ÷ 时间 × 概率 × 流通市值因子）</h2>
+  <div class="tblwrap">
+    <table>
+      <thead><tr><th style="width:14%">变量</th><th style="width:14%">判定</th><th>依据（量化）</th><th style="width:24%">对评级的贡献</th></tr></thead>
+      <tbody>{{FOUR_VARS_ROWS}}</tbody>
+    </table>
+  </div>
+
+  <!-- 四、业务 / 资产驱动与核心预测 -->
+  <h2>{{SEC4_TITLE}}</h2>
+  <div class="grid2">
+    <div class="card">
+      <h3>{{CHART3_TITLE}}</h3>
+      <div id="chart-rev" class="chartbox"></div>
+    </div>
+    <div class="card">
+      <h3>{{CHART4_TITLE}}</h3>
+      <div id="chart-ufcf" class="chartbox"></div>
+    </div>
+  </div>
+  {{BUSINESS_DRIVERS_HTML}}
+
+  <!-- 五、双方法估值与二维敏感性 -->
+  <h2>{{SEC5_TITLE}}</h2>
+  <div class="grid2">
+    <div class="tblwrap">
+      <div style="padding:10px 14px;font-weight:600;background:#F7F8FA;border-bottom:1px solid var(--line)">{{SENS1_TITLE}}</div>
+      {{SENS_PGM_TABLE}}
+    </div>
+    <div class="tblwrap">
+      <div style="padding:10px 14px;font-weight:600;background:#F7F8FA;border-bottom:1px solid var(--line)">{{SENS2_TITLE}}</div>
+      {{SENS_EM_TABLE}}
+    </div>
+  </div>
+  {{DCF_V2_META_HTML}}
+
+  <!-- 六、共振校验与评级结论 -->
+  <h2>六、共振校验与评级结论</h2>
+  <div class="tblwrap">
+    <table>
+      <thead><tr><th style="width:16%">维度</th><th style="width:12%">判定</th><th>实据与阈值</th></tr></thead>
+      <tbody>{{RESONANCE_ROWS}}</tbody>
+    </table>
+  </div>
+  <div class="card" style="margin-top:18px">
+    <h3 style="margin-top:0">评级结论、置信度与可争议点</h3>
+    {{RATING_DETAIL_HTML}}
+  </div>
+
+  <!-- 七、催化剂与风险 -->
+  <h2>七、催化剂与风险</h2>
+  <div class="grid2">
+    <div class="card">
+      <h3>上行催化剂（挂日历）</h3>
+      {{CATALYST_HTML}}
+    </div>
+    <div class="card">
+      <h3>下行风险与「这个判断最可能错在哪」</h3>
+      {{RISK_HTML}}
+    </div>
+  </div>
+
+  {{DIAGNOSTICS_DRAWER_HTML}}
+
+  <div class="foot">
+    编制：个股深度研究报告（AI 辅助编制，仅供研究参考）｜ 配套文件：DCF模型.xlsx / 核心结论.html / 评级快照 / key-driver.md / 数字底稿.md ｜ 仅供研究参考，不构成持牌投资建议。
+  </div>
+</div>
+
+{{CHART_INIT_JS}}
+<script>
+window.__ddFilter = function (group, target, btn) {
+  var wrap = document.querySelector('[data-dd-group="' + group + '"]');
+  if (!wrap) return;
+  wrap.querySelectorAll('.dd-tab').forEach(function (el) { el.classList.remove('active'); });
+  var actBtn = btn || wrap.querySelector('.dd-tab[data-dd-tab="' + target + '"]');
+  if (actBtn) actBtn.classList.add('active');
+  wrap.querySelectorAll('[data-dd-id]').forEach(function (pane) {
+    if (target === 'all' || pane.getAttribute('data-dd-id') === target) {
+      pane.classList.remove('dd-hidden');
+    } else {
+      pane.classList.add('dd-hidden');
+    }
+  });
+};
+window.__toggleDiag = function (btn) {
+  var body = document.getElementById('diag-body');
+  if (!body) return;
+  var hidden = body.classList.toggle('dd-hidden');
+  var lbl = btn.getAttribute('data-label') || '模型质检与信息源覆盖自检';
+  btn.textContent = (hidden ? '▸ 查看' : '▾ 收起') + lbl;
+};
+window.addEventListener('resize', function () {
+  if (!window.echarts) return;
+  if (window.__ratingRefit) window.__ratingRefit();
+  ['chart-scenarios', 'chart-kline', 'chart-rev', 'chart-ufcf'].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) {
+      var inst = echarts.getInstanceByDom(el);
+      if (inst) inst.resize();
+    }
+  });
+});
+</script>
+</body>
+</html>

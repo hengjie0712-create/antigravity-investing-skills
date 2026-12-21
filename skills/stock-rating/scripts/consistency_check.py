@@ -338,12 +338,85 @@ def check_html_rating_tag(raw_html: str, label: str, rating_code: str) -> List[s
     return issues
 
 
+def check_datasheet_gate(path: Path, model: Dict[str, Any]) -> List[str]:
+    """v4.0 数字底稿门禁：校验 Phase 1.5 四表表头、有效去重 S 编号数量与 URL/引用覆盖率 ≥80%。"""
+    if not path.is_file():
+        return [f"[datasheet:{path.name}] 文件不存在: {path}"]
+    txt = path.read_text(encoding="utf-8")
+    errs: List[str] = []
+    segs = model.get("segments") or []
+    is_rnpv = str(model.get("valuation_method") or "").lower() == "rnpv"
+    min_s = 25 if (is_rnpv or len(segs) >= 3) else 15
+    s_ids = sorted(set(re.findall(r"\bS\d+\b", txt)))
+    if len(s_ids) < min_s:
+        errs.append(f"[datasheet:{path.name}] 有效去重 S 编号仅 {len(s_ids)} 个 < 门禁要求 {min_s} 个")
+    # 检查四张简表表头关键词
+    table_checks = (
+        ("商业本质", ("商业本质", "核心驱动", "赚钱逻辑")),
+        ("竞品清单", ("竞品", "竞争对手", "同业")),
+        ("驱动选型", ("驱动选型", "driver_type", "建模选型")),
+        ("信源盘点", ("信源", "来源索引", "来源编号")),
+    )
+    for tbl_name, kws in table_checks:
+        if not any(kw in txt for kw in kws):
+            errs.append(f"[datasheet:{path.name}] 缺少 Phase 1.5 必要简表：{tbl_name}")
+    # URL 或检索标识覆盖率（针对含 S 编号的行）
+    s_lines = [ln for ln in txt.splitlines() if re.search(r"\bS\d+\b", ln) and "|" in ln]
+    if s_lines:
+        cite_hits = sum(
+            1 for ln in s_lines
+            if ("http://" in ln or "https://" in ln or "公告" in ln or "研报" in ln or "年报" in ln or "季报" in ln or "纪要" in ln or "Alpha派" in ln or "wisburg" in ln or "智堡" in ln or "检索" in ln)
+        )
+        cov_pct = cite_hits / len(s_lines) * 100.0
+        if cov_pct < 80.0:
+            errs.append(f"[datasheet:{path.name}] 信源行 URL/检索标识覆盖率 {cov_pct:.1f}% < 80%")
+    return errs
+
+
+def check_red_team_gate(path: Optional[Path], skip_red_team: bool, rating: Dict[str, Any]) -> List[str]:
+    """v4.0 Phase 2.5 独立反方审查门禁：核验 red_team.md 存在且挑战项已闭环，或显式降级置信度。"""
+    if skip_red_team:
+        if str(rating.get("confidence") or "").lower() == "high":
+            return ["[red-team] 已指定 --skip-red-team，但 rating_result.confidence 仍为 high（须封顶 medium）"]
+        return []
+    if path is None or not path.is_file():
+        return [f"[red-team] v4.0 要求提供 Phase 2.5 反方审查记录 red_team.md（或显式传 --skip-red-team）"]
+    txt = path.read_text(encoding="utf-8")
+    if len(txt.strip()) < 40:
+        return [f"[red-team:{path.name}] 内容过短（<40 字）"]
+    # 查找包含“挑战”或编号列表项的段落，要求出现处理标签
+    valid_tags = ("[已反驳", "[已纳入", "[接受为红线")
+    if not any(t in txt for t in valid_tags):
+        return [f"[red-team:{path.name}] 未检测到任何回应状态标签（[已反驳 / [已纳入 / [接受为红线）"]
+    return []
+
+
+def check_directory_hygiene(company_dir: Path) -> List[str]:
+    """v4.0 目录卫生门禁：拦截公司根目录残留过程文件或垃圾文件。"""
+    errs: List[str] = []
+    if not company_dir.is_dir():
+        return errs
+    for child in sorted(company_dir.iterdir()):
+        nm = child.name
+        if nm == ".DS_Store" or nm == "__pycache__" or nm.startswith("_tmp_"):
+            errs.append(f"[hygiene] 公司目录顶层存在残留临时文件: {nm}")
+        elif child.is_file() and child.suffix.lower() in (".docx", ".pdf", ".png", ".jpg"):
+            errs.append(f"[hygiene] 公司目录顶层存在非规范交付过程文件: {nm}")
+    return errs
+
+
 def run_consistency_check(
     model_path: Path,
     dcf_path: Path,
     rating_path: Path,
     deliverables: List[Tuple[str, Path]],
     tol_pct: float = 0.2,
+    datasheet_path: Optional[Path] = None,
+    workbook_path: Optional[Path] = None,
+    manifest_path: Optional[Path] = None,
+    check_dir_hygiene: bool = False,
+    red_team_path: Optional[Path] = None,
+    skip_red_team: bool = False,
 ) -> Dict[str, Any]:
     errors: List[str] = []
     checks: List[Dict[str, Any]] = []
@@ -401,12 +474,26 @@ def run_consistency_check(
             f"[SSOT] rating_result.json 内部不一致：rating={rating_code} vs company/size/strategy={comp}{size}{strat}"
         )
 
+    raw_ver = str(model.get("schema_version") or dcf.get("schema_version") or "1.0").strip().lstrip("vV")
+    v_parts = raw_ver.split(".")
+    try:
+        schema_ver_tuple = (int(v_parts[0]), int(v_parts[1]) if len(v_parts) > 1 and v_parts[1].isdigit() else 0)
+    except (ValueError, IndexError):
+        schema_ver_tuple = (1, 0)
+    is_v36 = schema_ver_tuple >= (3, 6)
+    is_v40 = schema_ver_tuple >= (4, 0)
+
     weighted = dcf.get("weighted") or {}
+    fva = dcf.get("fair_value_anchor") if isinstance(dcf.get("fair_value_anchor"), dict) else None
     weighted_mid = float(weighted["weighted_mid"]) if weighted.get("weighted_mid") is not None else None
     base_mid = float(dcf_val_range["base_mid"]) if dcf_val_range.get("base_mid") is not None else None
-    primary_mid = weighted_mid if weighted_mid is not None else base_mid
+    anchor_mid = float(fva["value"]) if (fva and fva.get("value") is not None) else None
+    if is_v40 and anchor_mid is not None:
+        primary_mid: Optional[float] = anchor_mid
+    else:
+        primary_mid = weighted_mid if weighted_mid is not None else base_mid
     valid_mids: List[float] = []
-    for v in (weighted_mid, base_mid):
+    for v in (anchor_mid, weighted_mid, base_mid):
         if v is not None and not any(math.isclose(v, x, abs_tol=1e-6) for x in valid_mids):
             valid_mids.append(v)
 
@@ -425,15 +512,7 @@ def run_consistency_check(
         errors.extend(b_hits)
         errors.extend(a_hits)
 
-    # 检查 v3.6 赔率推导一致性、一致预期同口径与 R8 预期差闭环
-    raw_ver = str(model.get("schema_version") or dcf.get("schema_version") or "1.0").strip().lstrip("vV")
-    v_parts = raw_ver.split(".")
-    try:
-        schema_ver_tuple = (int(v_parts[0]), int(v_parts[1]) if len(v_parts) > 1 and v_parts[1].isdigit() else 0)
-    except (ValueError, IndexError):
-        schema_ver_tuple = (1, 0)
-    is_v36 = schema_ver_tuple >= (3, 6)
-
+    # 检查 v3.6+ / v4.0 赔率推导一致性、一致预期同口径与 R8 预期差闭环
     # 1) 赔率推导一致性（rating_result.k_criteria_check vs dcf_result，允许有记录的 overrides）
     k_chk = rating.get("k_criteria_check") or {}
     ov_fields = {
@@ -441,7 +520,11 @@ def run_consistency_check(
         for ov in (rating.get("overrides") or [])
         if isinstance(ov, dict) and str(ov.get("rationale") or "").strip()
     }
-    derived_up = weighted.get("upside_vs_current_pct")
+    derived_up = (
+        fva.get("upside_vs_current_pct")
+        if (is_v40 and fva and fva.get("upside_vs_current_pct") is not None)
+        else weighted.get("upside_vs_current_pct")
+    )
     if derived_up is not None and k_chk.get("upside_pct") is not None:
         if abs(float(k_chk["upside_pct"]) - float(derived_up)) > 0.5 and "upside_pct" not in ov_fields:
             errors.append(
@@ -592,6 +675,79 @@ def run_consistency_check(
             }
         )
 
+    # 4) v4.0 可选扩展门禁：数字底稿、Red Team、工作簿 L1 与目录卫生
+    if datasheet_path is not None:
+        ds_errs = check_datasheet_gate(datasheet_path, model)
+        errors.extend(ds_errs)
+        checks.append({
+            "deliverable": f"datasheet:{datasheet_path.name}",
+            "kind": "datasheet",
+            "passed": len(ds_errs) == 0,
+            "brand_hits": 0,
+            "allocation_hits": 0,
+            "errors": ds_errs,
+        })
+
+    if red_team_path is not None or skip_red_team or is_v40:
+        rt_errs = check_red_team_gate(red_team_path, skip_red_team, rating)
+        errors.extend(rt_errs)
+        checks.append({
+            "deliverable": f"red-team:{red_team_path.name if red_team_path else ('skipped' if skip_red_team else 'missing')}",
+            "kind": "red-team",
+            "passed": len(rt_errs) == 0,
+            "brand_hits": 0,
+            "allocation_hits": 0,
+            "errors": rt_errs,
+        })
+
+    if workbook_path is not None:
+        wb_errs: List[str] = []
+        if not workbook_path.is_file():
+            wb_errs.append(f"[workbook:{workbook_path.name}] 文件不存在: {workbook_path}")
+        else:
+            try:
+                script_dir = str(Path(__file__).resolve().parent)
+                if script_dir not in sys.path:
+                    sys.path.insert(0, script_dir)
+                import audit_xlsx  # type: ignore
+
+                wb_rc = audit_xlsx.audit(
+                    str(workbook_path),
+                    do_recalc=False,
+                    do_sanitize=False,
+                    mirror_path=str(dcf_path),
+                    manifest_path=str(manifest_path) if manifest_path else None,
+                    strict_rigor=is_v36,
+                    strict_depth=is_v36,
+                    strict_variant=is_v36,
+                )
+                if wb_rc != 0:
+                    wb_errs.append(f"[workbook:{workbook_path.name}] audit_xlsx 校验未通过（exit {wb_rc}）")
+            except Exception as exc:
+                wb_errs.append(f"[workbook:{workbook_path.name}] 校验异常: {exc}")
+        errors.extend(wb_errs)
+        checks.append({
+            "deliverable": f"workbook:{workbook_path.name}",
+            "kind": "workbook",
+            "passed": len(wb_errs) == 0,
+            "brand_hits": 0,
+            "allocation_hits": 0,
+            "errors": wb_errs,
+        })
+
+    if check_dir_hygiene:
+        comp_dir = model_path.resolve().parent.parent if model_path.resolve().parent.name == "_data" else model_path.resolve().parent
+        hy_errs = check_directory_hygiene(comp_dir)
+        errors.extend(hy_errs)
+        checks.append({
+            "deliverable": f"hygiene:{comp_dir.name}",
+            "kind": "hygiene",
+            "passed": len(hy_errs) == 0,
+            "brand_hits": 0,
+            "allocation_hits": 0,
+            "errors": hy_errs,
+        })
+
     return {
         "passed": len(errors) == 0,
         "ssot": ssot_summary,
@@ -649,6 +805,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--key-driver", dest="key_driver", default=None, help="可选：key-driver.md 路径")
     parser.add_argument("--html", default=None, help="可选：核心结论离线 HTML 路径")
     parser.add_argument("--docx", default=None, help="可选：Word 研究报告 .docx 路径（已弃用，v3.5+ 不再产出 Word，仅保留历史兼容）")
+    parser.add_argument("--datasheet", default=None, help="v4.0 可选：数字底稿.md 路径（校验四张简表表头、S编号数量与 citation 覆盖率）")
+    parser.add_argument("--workbook", default=None, help="v4.0 可选：估值工作簿 .xlsx 路径（联调 audit_xlsx L0–L4）")
+    parser.add_argument("--manifest", default=None, help="v4.0 可选：audit_manifest.json 路径（与 --workbook 联用）")
+    parser.add_argument("--red-team", dest="red_team", default=None, help="v4.0 可选：Phase 2.5 反方审查 red_team.md 路径")
+    parser.add_argument("--skip-red-team", dest="skip_red_team", action="store_true", help="显式跳过 red_team.md 校验（要求置信度已封顶 medium）")
+    parser.add_argument("--check-dir-hygiene", dest="check_dir_hygiene", action="store_true", help="v4.0 可选：检查公司目录顶层无过程垃圾文件残留")
     parser.add_argument(
         "--tolerance-pct",
         type=float,
@@ -680,6 +842,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             rating_path=Path(args.rating),
             deliverables=deliverables,
             tol_pct=float(args.tolerance_pct),
+            datasheet_path=Path(args.datasheet) if args.datasheet else None,
+            workbook_path=Path(args.workbook) if args.workbook else None,
+            manifest_path=Path(args.manifest) if args.manifest else None,
+            check_dir_hygiene=bool(args.check_dir_hygiene),
+            red_team_path=Path(args.red_team) if args.red_team else None,
+            skip_red_team=bool(args.skip_red_team),
         )
     except Exception as exc:
         print(f"[ERROR] 一致性校验执行异常: {exc}", file=sys.stderr)

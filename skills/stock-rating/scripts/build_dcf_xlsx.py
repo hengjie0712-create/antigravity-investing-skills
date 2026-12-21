@@ -2577,28 +2577,54 @@ def build_wacc_sheet(
             refs[key] = r
         r += 1
 
-    # 净负债与资本结构权重块
+    # 净负债与资本结构权重块（D2=A 支持治理评分卡净现金折价）
+    gov_sum = dcf_engine.evaluate_governance_scorecard(M)
+    haircut_pct = float(gov_sum["effective_cash_haircut_pct"]) if gov_sum else 0.0
     r_cash = r
     r_debt = r + 1
     r_assoc = r + 2
-    r_nd = r + 3
-    r_we = r + 4
-    r_wd = r + 5
-    r_wacc = r + 6
-    mcap_r = refs["mcap_row"]
-
-    bridge_rows = [
-        ("现金及短期投资 (Total Cash)", f"=Assumptions!{ass['cash']}+Assumptions!{ass['st_inv']}", S["FMT_NUM"], unit, "货币资金 + 短期投资/理财", "f_link", False, "cash_row"),
-        ("有息负债合计 (Total Debt)", f"=SUM(Assumptions!{ass['short_debt']}:{ass['leases']})", S["FMT_NUM"], unit, "短债+一年内到期+长债+债券+租赁", "f_link", False, "debt_row"),
-        ("联营与非经营性资产扣减", f"=Assumptions!{ass['associates']}+Assumptions!{ass['non_op_assets']}", S["FMT_NUM"], unit, "联营股权 + 非经营性资产", "f_link", False, "assoc_row"),
-        ("净负债 (Net Debt)", f"=C{r_debt}-C{r_cash}-C{r_assoc}", S["FMT_NUM"], unit, "有息债 − 现金短投 − 联营/非经营资产（负=净现金）", "f_calc_b", True, "netdebt_row"),
-        ("股权权重 (We)", f"=IF((C{mcap_r}+C{r_debt})>0,C{mcap_r}/(C{mcap_r}+C{r_debt}),1)", S["FMT_PCT2"], "%", "股权市值 ÷ (市值 + 总有息债)", "f_calc", False, "we_row"),
-        ("债务权重 (Wd)", f"=IF((C{mcap_r}+C{r_debt})>0,C{r_debt}/(C{mcap_r}+C{r_debt}),0)", S["FMT_PCT2"], "%", "总有息债 ÷ (市值 + 总有息债)", "f_calc", False, "wd_row"),
-        ("加权平均资本成本 (WACC)", f"=C{r_we}*C{refs['re_row']}+C{r_wd}*C{refs['rdat_row']}", S["FMT_PCT2"], "%", "We×re + Wd×Rd_at", "f_calc_b", True, "wacc_row"),
-    ]
+    r_raw_nd = r + 3
+    if haircut_pct > 0.0:
+        r_hc_pct = r + 4
+        r_hc_amt = r + 5
+        r_nd = r + 6
+        r_we = r + 7
+        r_wd = r + 8
+        r_wacc = r + 9
+        mcap_r = refs["mcap_row"]
+        bridge_rows = [
+            ("现金及短期投资 (Total Cash)", f"=Assumptions!{ass['cash']}+Assumptions!{ass['st_inv']}", S["FMT_NUM"], unit, "货币资金 + 短期投资/理财", "f_link", False, "cash_row"),
+            ("有息负债合计 (Total Debt)", f"=SUM(Assumptions!{ass['short_debt']}:{ass['leases']})", S["FMT_NUM"], unit, "短债+一年内到期+长债+债券+租赁", "f_link", False, "debt_row"),
+            ("联营与非经营性资产扣减", f"=Assumptions!{ass['associates']}+Assumptions!{ass['non_op_assets']}", S["FMT_NUM"], unit, "联营股权 + 非经营性资产", "f_link", False, "assoc_row"),
+            ("折前净负债 (Raw Net Debt)", f"=C{r_debt}-C{r_cash}-C{r_assoc}", S["FMT_NUM"], unit, "有息债 − 现金短投 − 联营/非经营资产（负=净现金）", "f_calc", False, "raw_netdebt_row"),
+            ("治理净现金/非经营资产折价率", haircut_pct, S["FMT_PCT"], "%", f"治理分 {gov_sum['total_score']}/16（{gov_sum['tier']}）联动折价", "f_in", False, "haircut_pct_row"),
+            ("治理折价调整额", f"=IF(C{r_raw_nd}<0,-C{r_raw_nd}*C{r_hc_pct},Assumptions!{ass['non_op_assets']}*C{r_hc_pct})", S["FMT_NUM"], unit, "净现金按折价率调减可用现金（调增净负债）", "f_calc", False, "haircut_amt_row"),
+            ("净负债 (Net Debt · 治理折价后)", f"=C{r_raw_nd}+C{r_hc_amt}", S["FMT_NUM"], unit, "估值桥接实际扣减净负债（含治理折价）", "f_calc_b", True, "netdebt_row"),
+            ("股权权重 (We)", f"=IF((C{mcap_r}+C{r_debt})>0,C{mcap_r}/(C{mcap_r}+C{r_debt}),1)", S["FMT_PCT2"], "%", "股权市值 ÷ (市值 + 总有息债)", "f_calc", False, "we_row"),
+            ("债务权重 (Wd)", f"=IF((C{mcap_r}+C{r_debt})>0,C{r_debt}/(C{mcap_r}+C{r_debt}),0)", S["FMT_PCT2"], "%", "总有息债 ÷ (市值 + 总有息债)", "f_calc", False, "wd_row"),
+            ("加权平均资本成本 (WACC)", f"=C{r_we}*C{refs['re_row']}+C{r_wd}*C{refs['rdat_row']}", S["FMT_PCT2"], "%", "We×re + Wd×Rd_at", "f_calc_b", True, "wacc_row"),
+        ]
+    else:
+        r_nd = r + 3
+        r_we = r + 4
+        r_wd = r + 5
+        r_wacc = r + 6
+        mcap_r = refs["mcap_row"]
+        bridge_rows = [
+            ("现金及短期投资 (Total Cash)", f"=Assumptions!{ass['cash']}+Assumptions!{ass['st_inv']}", S["FMT_NUM"], unit, "货币资金 + 短期投资/理财", "f_link", False, "cash_row"),
+            ("有息负债合计 (Total Debt)", f"=SUM(Assumptions!{ass['short_debt']}:{ass['leases']})", S["FMT_NUM"], unit, "短债+一年内到期+长债+债券+租赁", "f_link", False, "debt_row"),
+            ("联营与非经营性资产扣减", f"=Assumptions!{ass['associates']}+Assumptions!{ass['non_op_assets']}", S["FMT_NUM"], unit, "联营股权 + 非经营性资产", "f_link", False, "assoc_row"),
+            ("净负债 (Net Debt)", f"=C{r_debt}-C{r_cash}-C{r_assoc}", S["FMT_NUM"], unit, "有息债 − 现金短投 − 联营/非经营资产（负=净现金）", "f_calc_b", True, "netdebt_row"),
+            ("股权权重 (We)", f"=IF((C{mcap_r}+C{r_debt})>0,C{mcap_r}/(C{mcap_r}+C{r_debt}),1)", S["FMT_PCT2"], "%", "股权市值 ÷ (市值 + 总有息债)", "f_calc", False, "we_row"),
+            ("债务权重 (Wd)", f"=IF((C{mcap_r}+C{r_debt})>0,C{r_debt}/(C{mcap_r}+C{r_debt}),0)", S["FMT_PCT2"], "%", "总有息债 ÷ (市值 + 总有息债)", "f_calc", False, "wd_row"),
+            ("加权平均资本成本 (WACC)", f"=C{r_we}*C{refs['re_row']}+C{r_wd}*C{refs['rdat_row']}", S["FMT_PCT2"], "%", "We×re + Wd×Rd_at", "f_calc_b", True, "wacc_row"),
+        ]
     for lbl, expr, fmt, u, desc, fk, hi, key in bridge_rows:
         ws.cell(r, 1, lbl).font = S["f_sub"] if hi else S["f_calc"]
-        ws.cell(r, 2, expr.lstrip("=")).font = S["f_note"]
+        if isinstance(expr, str):
+            ws.cell(r, 2, expr.lstrip("=")).font = S["f_note"]
+        else:
+            ws.cell(r, 2, "治理评分卡输入").font = S["f_note"]
         cv = ws.cell(r, 3, expr)
         cv.font, cv.alignment, cv.number_format = S[fk], S["al_r"], fmt
         ws.cell(r, 4, u).alignment, ws.cell(r, 4).font = S["al_c"], S["f_note"]
@@ -4595,7 +4621,8 @@ def build_consensus_sheet(
     S: Dict[str, Any],
     inc: Dict[str, Any],
     scen: Dict[str, Any],
-) -> None:
+    R: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     name, code = M["name"], M["code"]
     unit = M.get("unit", "亿元")
     p_ccy = M.get("price_currency", M.get("currency", "CNY"))
@@ -4603,13 +4630,22 @@ def build_consensus_sheet(
     src_s, norm_cons_rows = dcf_engine.normalize_consensus_years(M)
     ytd = dcf_engine.normalize_ytd_bridge(M) or {}
     inc_q = qsh("Income Forecast")
+    cons_refs: Dict[str, Any] = {"ni_diff_cells": []}
+    proj_by_yr = {
+        int(p["year"]): p for p in ((R or {}).get("base") or {}).get("projections", []) if isinstance(p, dict) and p.get("year") is not None
+    }
+    comp_by_yr = {
+        int(c["year"]): (ci, c)
+        for ci, c in enumerate((R or {}).get("consensus_comparison") or [])
+        if isinstance(c, dict) and c.get("year") is not None
+    }
 
     banner(
         ws,
         S,
-        10,
+        12,
         f"{name}（{code}）· 市场一致预期分歧校验与 YTD 桥接",
-        f"单位：{unit} ｜ 模型列绿色跨表引用 Income Forecast，偏差率由活公式动态计算",
+        f"单位：{unit} ｜ 蓝=输入、黑=同表公式、绿=跨表链接 ｜ SBC/调整项仅用于利润同口径对照，严禁加回 UFCF",
     )
 
     r = 4
@@ -4625,21 +4661,30 @@ def build_consensus_sheet(
             [
                 "年份",
                 f"模型营收({unit})",
-                f"一致预期营收({unit})",
+                f"一致营收({unit})",
                 "营收偏差(%)",
-                f"模型归母净利({unit})",
-                f"一致预期净利({unit})",
+                f"模型净利({unit})",
+                f"SBC/调整项({unit})",
+                f"同口径调整净利({unit})",
+                f"一致净利({unit})",
                 "净利偏差(%)",
-                "一致预期EPS",
+                "一致EPS",
                 "一致净利区间",
                 "分歧核心逻辑",
             ],
         )
         r += 1
 
+        has_any_adj = False
         for item in norm_cons_rows:
             yr = int(item["year"])
             fcol = inc["year_to_col"].get(yr)
+            proj_y = proj_by_yr.get(yr) or {}
+            rm = dcf_engine.resolve_consensus_row_metrics(
+                item,
+                proj_y.get("revenue"),
+                proj_y.get("attributable_net_income"),
+            )
             ws.cell(r, 1, f"{yr}E").alignment, ws.cell(r, 1).font = S["al_c"], S["f_sub"]
 
             if fcol:
@@ -4664,27 +4709,59 @@ def build_consensus_sheet(
             else:
                 ws.cell(r, 5, "—").alignment = S["al_c"]
 
+            # E1: SBC/调整项 & 同口径调整净利（严格仅用于利润偏差对照，不加回 UFCF）
+            sbc_v = rm["sbc_addback"]
+            raw_adj_v = float(item["model_adjusted_ni"]) if dcf_engine._is_numeric(item.get("model_adjusted_ni")) else None
+            if raw_adj_v is not None:
+                has_any_adj = True
+                ws.cell(r, 6, "—").alignment, ws.cell(r, 6).font = S["al_c"], S["f_note"]
+                cadj = ws.cell(r, 7, float(raw_adj_v))
+                cadj.font, cadj.alignment, cadj.number_format = S["f_in"], S["al_r"], S["FMT_NUM"]
+            elif sbc_v is not None:
+                has_any_adj = True
+                csbc = ws.cell(r, 6, float(sbc_v))
+                csbc.font, csbc.alignment, csbc.number_format = S["f_in"], S["al_r"], S["FMT_NUM"]
+                cadj = ws.cell(r, 7, f'=IF(AND(ISNUMBER(E{r}),ISNUMBER(F{r})),E{r}+F{r},"—")')
+                cadj.font, cadj.alignment, cadj.number_format = S["f_calc"], S["al_r"], S["FMT_NUM"]
+            else:
+                ws.cell(r, 6, "—").alignment, ws.cell(r, 6).font = S["al_c"], S["f_note"]
+                ws.cell(r, 7, "—").alignment, ws.cell(r, 7).font = S["al_c"], S["f_note"]
+
             c_ni = item.get("attributable_net_income")
             if c_ni is not None:
-                ccn = ws.cell(r, 6, float(c_ni))
+                ccn = ws.cell(r, 8, float(c_ni))
                 ccn.font, ccn.alignment, ccn.number_format = S["f_in"], S["al_r"], S["FMT_NUM"]
-                cdn = ws.cell(r, 7, f'=IF(AND(ISNUMBER(E{r}),F{r}>0),E{r}/F{r}-1,"—")')
+                cdn = ws.cell(
+                    r,
+                    9,
+                    f'=IF(AND(ISNUMBER(G{r}),H{r}>0),G{r}/H{r}-1,IF(AND(ISNUMBER(E{r}),H{r}>0),E{r}/H{r}-1,"—"))',
+                )
                 cdn.font, cdn.alignment, cdn.number_format = S["f_calc_b"], S["al_r"], S["FMT_DIFF"]
-            else:
-                ws.cell(r, 6, "—").alignment = S["al_c"]
-                ws.cell(r, 7, "—").alignment = S["al_c"]
-
-            if item.get("eps") is not None:
-                ceps = ws.cell(r, 8, float(item["eps"]))
-                ceps.font, ceps.alignment, ceps.number_format = S["f_in"], S["al_r"], S["FMT_NUM4"]
+                if yr in comp_by_yr and comp_by_yr[yr][1].get("ni_diff_pct") is not None:
+                    cons_refs["ni_diff_cells"].append((comp_by_yr[yr][0], yr, f"I{r}"))
             else:
                 ws.cell(r, 8, "—").alignment = S["al_c"]
+                ws.cell(r, 9, "—").alignment = S["al_c"]
+
+            if item.get("eps") is not None:
+                ceps = ws.cell(r, 10, float(item["eps"]))
+                ceps.font, ceps.alignment, ceps.number_format = S["f_in"], S["al_r"], S["FMT_NUM4"]
+            else:
+                ws.cell(r, 10, "—").alignment = S["al_c"]
 
             lo, hi = item.get("ni_low"), item.get("ni_high")
             rng_s = f"{lo:.2f} ~ {hi:.2f}" if (lo is not None and hi is not None) else "—"
-            ws.cell(r, 9, rng_s).alignment, ws.cell(r, 9).font = S["al_c"], S["f_note"]
-            ws.cell(r, 10, str(item.get("note", ""))[:800]).font = S["f_note"]
-            style_row(ws, S, r, 10)
+            ws.cell(r, 11, rng_s).alignment, ws.cell(r, 11).font = S["al_c"], S["f_note"]
+            ws.cell(r, 12, str(item.get("note", ""))[:800]).font = S["f_note"]
+            style_row(ws, S, r, 12)
+            r += 1
+
+        if has_any_adj:
+            ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=12)
+            nc = ws.cell(r, 1, "注：SBC/调整项及「同口径调整净利」仅用于与卖方 Non-IFRS/Non-GAAP 利润对齐计算真实偏差率，DCF 现金流估值中严禁将 SBC 加回 UFCF。")
+            nc.font, nc.fill = S["f_note"], S["fill_zebra"]
+            nc.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True, indent=1)
+            ws.row_dimensions[r].height = 20
             r += 1
 
         if cons.get("target_price_consensus") is not None:
@@ -4703,8 +4780,9 @@ def build_consensus_sheet(
             cwm.font, cwm.alignment, cwm.number_format = S["f_link_b"], S["al_r"], S["FMT_PX"]
             cd2 = ws.cell(r, 9, f"=IF(B{r}>0,H{r}/B{r}-1,0)")
             cd2.font, cd2.alignment, cd2.number_format = S["f_calc_b"], S["al_r"], S["FMT_DIFF"]
+            ws.merge_cells(start_row=r, start_column=10, end_row=r, end_column=12)
             ws.cell(r, 10, str(cons.get("target_price_note", ""))[:800]).font = S["f_note"]
-            style_row(ws, S, r, 10, fill_key="fill_key")
+            style_row(ws, S, r, 12, fill_key="fill_key")
             r += 1
         r += 1
 
@@ -4715,8 +4793,8 @@ def build_consensus_sheet(
         tgt_label = f"全年模型预测({target_yr}E)" if ycol else f"全年一致/基准目标({target_yr}E)"
         ws.cell(r, 1, f"二、YTD 已披露业绩与隐含余期桥接（{target_yr}E ｜ {period}）").font = S["f_sec"]
         r += 1
-        tbl_hdr(ws, S, r, ["核心科目", tgt_label, f"YTD 实际({period})", "隐含余期(全年−YTD)", "YTD 完成度(%)", "季节性与合理性说明", "", "", "", ""])
-        ws.merge_cells(start_row=r, start_column=6, end_row=r, end_column=10)
+        tbl_hdr(ws, S, r, ["核心科目", tgt_label, f"YTD 实际({period})", "隐含余期(全年−YTD)", "YTD 完成度(%)", "季节性与合理性说明", "", "", "", "", "", ""])
+        ws.merge_cells(start_row=r, start_column=6, end_row=r, end_column=12)
         r += 1
 
         ytd_items = [
@@ -4744,8 +4822,8 @@ def build_consensus_sheet(
             cp = ws.cell(r, 5, f"=IF(B{r}>0,C{r}/B{r},0)")
             cp.font, cp.alignment, cp.number_format = S["f_calc"], S["al_r"], S["FMT_PCT"]
             ws.cell(r, 6, str(ytd.get("note", ""))[:800]).font = S["f_note"]
-            ws.merge_cells(start_row=r, start_column=6, end_row=r, end_column=10)
-            style_row(ws, S, r, 10)
+            ws.merge_cells(start_row=r, start_column=6, end_row=r, end_column=12)
+            style_row(ws, S, r, 12)
             r += 1
         r += 1
 
@@ -4754,9 +4832,9 @@ def build_consensus_sheet(
     if isinstance(brokers, list) and brokers:
         ws.cell(r, 1, "三、卖方券商最新观点与盈利预测明细").font = S["f_sec"]
         r += 1
-        tbl_hdr(ws, S, r, ["券商机构", "报告日期", "评级", f"目标价({p_ccy})", "关键预测/营收净利", "", "核心观点摘要", "", "", ""])
+        tbl_hdr(ws, S, r, ["券商机构", "报告日期", "评级", f"目标价({p_ccy})", "关键预测/营收净利", "", "核心观点摘要", "", "", "", "", ""])
         ws.merge_cells(start_row=r, start_column=5, end_row=r, end_column=6)
-        ws.merge_cells(start_row=r, start_column=7, end_row=r, end_column=10)
+        ws.merge_cells(start_row=r, start_column=7, end_row=r, end_column=12)
         r += 1
         for bk in brokers:
             if not isinstance(bk, dict):
@@ -4773,11 +4851,126 @@ def build_consensus_sheet(
             ws.cell(r, 5, str(bk.get("forecast_summary") or "")).font = S["f_calc"]
             ws.merge_cells(start_row=r, start_column=5, end_row=r, end_column=6)
             ws.cell(r, 7, str(bk.get("thesis") or bk.get("note") or "")[:800]).font = S["f_note"]
-            ws.merge_cells(start_row=r, start_column=7, end_row=r, end_column=10)
-            style_row(ws, S, r, 10)
+            ws.merge_cells(start_row=r, start_column=7, end_row=r, end_column=12)
+            style_row(ws, S, r, 12)
             r += 1
 
-    set_widths(ws, [18, 13, 13, 11.5, 13, 13, 11.5, 11.5, 14.5, 30])
+    set_widths(ws, [15, 12, 12, 11, 12, 12, 13.5, 12, 11, 10.5, 14, 30])
+    return cons_refs
+
+
+def build_trading_comps_sheet(
+    wb,
+    S: Dict[str, Any],
+    M: Dict[str, Any],
+    R: Dict[str, Any],
+    wacc_refs: Dict[str, Any],
+    ass_refs: Dict[str, Any],
+) -> None:
+    """v4.0 可比估值工作表（第三支柱：仅作合理区间边界，绝不与 DCF 机械加权平均）。"""
+    tc = M.get("trading_comps") or {}
+    cb = R.get("comps_band") or {}
+    peers = [p for p in (tc.get("peers") or []) if isinstance(p, dict)]
+    if not peers or not cb:
+        return
+    basis = str(cb.get("basis") or "ev_ebit_ntm")
+    basis_lbl = {
+        "ev_ebit_ntm": "EV/EBIT (NTM)",
+        "ev_ebitda_ntm": "EV/EBITDA (NTM)",
+        "pe_ntm": "P/E (NTM)",
+        "pb_mrq": "P/B (MRQ)",
+    }.get(basis, basis.upper())
+    p_ccy = M.get("price_currency", M.get("currency", "CNY"))
+    unit = M.get("unit", "亿元")
+    ws = wb.create_sheet("可比估值")
+    ws.views.sheetView[0].showGridLines = True
+    banner(
+        ws,
+        S,
+        7,
+        f"{M['name']}（{M['code']}）· 同业可比估值分位带（{basis_lbl}）",
+        "v4.0 第三支柱：仅作合理区间边界校验（P10–P90 越界触发 R8），绝不与 DCF 机械加权平均",
+    )
+    r = 4
+    ws.cell(r, 1, "一、同行可比公司估值倍数明细").font = S["f_sec"]
+    r += 1
+    tbl_hdr(ws, S, r, ["可比公司", "代码", "分层", basis_lbl, "P/E (NTM)", "2Y EPS CAGR", "来源编号"])
+    r += 1
+    r_start = r
+    for p in peers:
+        ws.cell(r, 1, str(p.get("name") or "")).font = S["f_sub"]
+        ws.cell(r, 2, str(p.get("code") or "")).alignment = S["al_c"]
+        ws.cell(r, 3, str(p.get("tier") or "")).alignment = S["al_c"]
+        mv = p.get(basis)
+        if mv is not None:
+            cm = ws.cell(r, 4, float(mv))
+            cm.font, cm.alignment, cm.number_format = S["f_in"], S["al_r"], S["FMT_MULT"]
+        else:
+            ws.cell(r, 4, "—").alignment = S["al_c"]
+        pev = p.get("pe_ntm")
+        if pev is not None:
+            cp = ws.cell(r, 5, float(pev))
+            cp.font, cp.alignment, cp.number_format = S["f_in"], S["al_r"], S["FMT_MULT"]
+        else:
+            ws.cell(r, 5, "—").alignment = S["al_c"]
+        cgv = p.get("eps_cagr_2y")
+        if cgv is not None:
+            cg = ws.cell(r, 6, float(cgv))
+            cg.font, cg.alignment, cg.number_format = S["f_in"], S["al_r"], S["FMT_PCT"]
+        else:
+            ws.cell(r, 6, "—").alignment = S["al_c"]
+        ws.cell(r, 7, fmt_source_ids(p)).alignment, ws.cell(r, 7).font = S["al_c"], S["f_note"]
+        style_row(ws, S, r, 7)
+        r += 1
+    r_end = r - 1
+
+    r += 1
+    ws.cell(r, 1, f"二、同业分位统计与隐含每股价值带（{p_ccy}）").font = S["f_sec"]
+    r += 1
+    metric_val = cb.get("metric_value")
+    ws.cell(r, 1, f"目标公司对应指标 ({unit})").font = S["f_sub"]
+    cmv = ws.cell(r, 2, float(metric_val) if metric_val is not None else 0.0)
+    cmv.font, cmv.alignment, cmv.number_format = S["f_in_b"], S["al_r"], S["FMT_NUM"]
+    ws.merge_cells(start_row=r, start_column=3, end_row=r, end_column=7)
+    ws.cell(r, 3, f"指标口径：{basis_lbl}；EV 类公式 = (倍数×指标 − 净负债 − 少数股东) ÷ 总股本 ÷ FX").font = S["f_note"]
+    style_row(ws, S, r, 7, fill_key="fill_zebra")
+    r_metric = r
+    r += 1
+
+    tbl_hdr(ws, S, r, ["分位档位", f"同业 {basis_lbl}", f"隐含每股价值 ({p_ccy})", "较现价空间", "说明", "", ""])
+    ws.merge_cells(start_row=r, start_column=5, end_row=r, end_column=7)
+    r += 1
+    is_ev = basis.startswith("ev_")
+    nd_ref = f"WACC!C{wacc_refs['netdebt_row']}"
+    min_ref = f"Assumptions!{ass_refs['minority']}"
+    sh_ref = f"Assumptions!{ass_refs['shares']}"
+    fx_ref = f"Assumptions!{ass_refs['fx']}"
+    px_ref = f"Assumptions!{ass_refs['price']}"
+
+    for lbl, f_mult, note in (
+        ("P10（下沿极端）", f"=PERCENTILE(D{r_start}:D{r_end},0.1)", "DCF 低于 P10 自动触发 R8"),
+        ("P25（保守下沿）", f"=PERCENTILE(D{r_start}:D{r_end},0.25)", "合理估值区间下沿"),
+        ("中位数 Median", f"=MEDIAN(D{r_start}:D{r_end})", "同业中心参考（不与 DCF 加权）"),
+        ("P75（乐观上沿）", f"=PERCENTILE(D{r_start}:D{r_end},0.75)", "合理估值区间上沿"),
+        ("P90（上沿极端）", f"=PERCENTILE(D{r_start}:D{r_end},0.9)", "DCF 高于 P90 自动触发 R8"),
+    ):
+        ws.cell(r, 1, lbl).font = S["f_sub"]
+        c_m = ws.cell(r, 2, f_mult)
+        c_m.font, c_m.alignment, c_m.number_format = S["f_calc_b"], S["al_r"], S["FMT_MULT"]
+        if is_ev:
+            vps_f = f"=IF(AND({sh_ref}>0,{fx_ref}>0),(B{r}*B{r_metric}-{nd_ref}-{min_ref})/{sh_ref}/{fx_ref},0)"
+        else:
+            vps_f = f"=IF(AND({sh_ref}>0,{fx_ref}>0),(B{r}*B{r_metric})/{sh_ref}/{fx_ref},0)"
+        c_v = ws.cell(r, 3, vps_f)
+        c_v.font, c_v.alignment, c_v.number_format = S["f_calc_b"], S["al_r"], S["FMT_PX"]
+        c_u = ws.cell(r, 4, f"=IF({px_ref}>0,C{r}/{px_ref}-1,0)")
+        c_u.font, c_u.alignment, c_u.number_format = S["f_calc"], S["al_r"], S["FMT_DIFF"]
+        ws.merge_cells(start_row=r, start_column=5, end_row=r, end_column=7)
+        ws.cell(r, 5, note).font = S["f_note"]
+        style_row(ws, S, r, 7, fill_key="fill_key" if "中位数" in lbl else None)
+        r += 1
+
+    set_widths(ws, [20, 14, 15, 13, 13, 13, 14])
 
 
 # =============================================================================
@@ -4892,7 +5085,7 @@ def build_guide_sheet(
         S,
         6,
         f"{name}（{code}）· 机构级 {n_sheets}-Sheet 业务驱动活公式 DCF 模型",
-        f"stock-rating v3.1 自动生成 ｜ 基准日：{price_date} ｜ 蓝=输入、黑=同表公式、绿=跨表链接 ｜ 核心估值与敏感性 100% 活公式",
+        f"stock-rating v{R.get('schema_version', '4.0')} 自动生成 ｜ 基准日：{price_date} ｜ 蓝=输入、黑=同表公式、绿=跨表链接 ｜ 核心估值与敏感性 100% 活公式",
     )
 
     # ---- 一、核心估值结论 ----
@@ -5007,7 +5200,8 @@ def build_guide_sheet(
         "R4": "重资产滚动折旧 + 余额法NWC",
         "R5": "一致预期偏差或 YTD 桥接",
         "R6": "业务驱动情景 + ≥4来源可追溯",
-        "R7": "信源≥15/25且覆盖≥4/5类(含竞品/行业) + 核心≥70%深拆 + 前瞻判断≥2（v3.3必过）",
+        "R7": "信源≥15/25且覆盖≥4/5类(含竞品/行业) + 核心≥70%深拆 + 前瞻判断≥2（v3.3+必过）",
+        "R8": "极端偏离触发时须补齐 variant_perception 预期差三问与证伪催化（v3.6+/v4.0必过）",
     }
     for ck in rigor.get("checks", []):
         cid = ck.get("id", "")
@@ -5033,7 +5227,7 @@ def build_guide_sheet(
         ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=6)
         rd_c = ws.cell(
             r, 1,
-            f"研究深度仪：有效信源 {rdep.get('source_count', 0)} 条（建议≥{rdep.get('recommended_min_sources', 15)}）｜ "
+            f"研究深度仪：有效去重信源 {rdep.get('unique_source_count', rdep.get('source_count', 0))} 条（建议≥{rdep.get('recommended_min_sources', 15)}）｜ "
             f"5 类标准信源覆盖 {rdep.get('source_categories_covered_count', 0)}/{rdep.get('source_categories_total', 5)}（{cov_s}）｜ "
             f"分部深拆页 {rdep.get('deep_dive_segments_count', 0)}/{rdep.get('total_segments_count', 0)}",
         )
@@ -5059,7 +5253,8 @@ def build_guide_sheet(
         "DCF": "PGM + EM 双方法估值桥接、终值占比警示、现价隐含预期逆向校验",
         "Sensitivity": "全活公式二维敏感性（WACC×g 与 WACC×退出倍数，严格适配基期过渡年）",
         "Scenarios": "真实业务驱动三情景独立活公式推演与 SUMPRODUCT 概率加权中枢",
-        "一致预期与校验": "模型预测 vs 市场一致预期活公式偏差 + YTD 已披露与隐含余期桥接",
+        "一致预期与校验": "模型预测 vs 市场一致预期活公式偏差（含 SBC 同口径对照）+ YTD 已披露与隐含余期桥接",
+        "可比估值": "v4.0 第三支柱：同业估值倍数 P10–P90 分位与隐含每股价值带（仅作边界不与 DCF 加权）",
         "历史数据": "经披露历史财务原值与自由现金流衍生公式",
         "Sources": "S0~Sn 同源事实与研报公告来源索引",
     }
@@ -5092,6 +5287,7 @@ def _write_dcf_manifest(
     dcf_refs: Dict[str, Any],
     sens_refs: Dict[str, Optional[str]],
     scen_refs: Dict[str, Any],
+    cons_refs: Optional[Dict[str, Any]] = None,
 ) -> None:
     """输出坐标级审计清单 audit_manifest.json，供 audit_xlsx.py --manifest 精确核验。"""
     first_inc_col = get_column_letter(3)
@@ -5122,9 +5318,21 @@ def _write_dcf_manifest(
         checks.append({"name": "敏感性中心格 (EM)", "sheet": "Sensitivity", "cell": sens_refs["em_base_cell"], "must_be_formula": True, "mirror_path": "base.em.value_per_share", "decimals": 4})
     if (R.get("reverse_implied") or {}).get("implied_wacc") is not None:
         checks.append({"name": "现价隐含 WACC [外部反推快照]", "sheet": "DCF", "cell": f"B{dcf_refs['rev_wacc_row']}", "must_be_formula": False, "mirror_path": "reverse_implied.implied_wacc", "decimals": 6, "optional": True})
+    for c_idx, yr, cell_ref in (cons_refs or {}).get("ni_diff_cells") or []:
+        checks.append({
+            "name": f"一致预期净利偏差 ({yr}E)",
+            "sheet": "一致预期与校验",
+            "cell": cell_ref,
+            "must_be_formula": True,
+            "mirror_path": f"consensus_comparison[{c_idx}].ni_diff_pct",
+            "mirror_scale": 0.01,
+            "decimals": 4,
+            "rel_tol_pct": 0.25,
+            "abs_tol": 0.0005,
+        })
 
     manifest = {
-        "schema_version": "3.1",
+        "schema_version": str(R.get("schema_version", "4.0")),
         "valuation_method": "dcf",
         "checks": checks,
     }
@@ -5187,8 +5395,11 @@ def build_workbook(M: Dict[str, Any], out_path: str, manifest_path: Optional[str
     dcf_refs = build_dcf_sheet(ws_dcf, M, R, S, H, ass_refs, ufcf_refs, wacc_refs)
     sens_refs = build_sensitivity_sheet(ws_sens, M, S, H, ass_refs, ufcf_refs, wacc_refs)
     scen_refs = build_scenarios_sheet(ws_scen, M, S, years, ass_refs, inc_refs, ufcf_refs, wacc_refs, ind_refs)
+    cons_refs = None
     if ws_cons is not None:
-        build_consensus_sheet(ws_cons, M, S, inc_refs, scen_refs)
+        cons_refs = build_consensus_sheet(ws_cons, M, S, inc_refs, scen_refs, R=R)
+    if M.get("trading_comps") and R.get("comps_band"):
+        build_trading_comps_sheet(wb, S, M, R, wacc_refs, ass_refs)
     # v3.2: Alibaba 范式分部深拆页 & SOTP交叉验证 Tab
     existing_tab_names = set(wb.sheetnames)
     base_seg_projs = (R.get("base") or {}).get("segment_projections") or []
@@ -5219,11 +5430,11 @@ def build_workbook(M: Dict[str, Any], out_path: str, manifest_path: Optional[str
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     wb.save(out_path)
     if manifest_path:
-        _write_dcf_manifest(manifest_path, H, R, wacc_refs, inc_refs, dcf_refs, sens_refs, scen_refs)
+        _write_dcf_manifest(manifest_path, H, R, wacc_refs, inc_refs, dcf_refs, sens_refs, scen_refs, cons_refs=cons_refs)
     rigor = R["rigor_check"]
     m_note = f", manifest={manifest_path}" if manifest_path else ""
     print(
-        f"[build_dcf_xlsx v3.2] OK: {out_path} ({len(wb.sheetnames)} sheets, "
+        f"[build_dcf_xlsx v{R.get('schema_version', '4.0')}] OK: {out_path} ({len(wb.sheetnames)} sheets, "
         f"method=dcf, archetype={resolve_dcf_archetype(M)}, "
         f"{len(M['segments'])} segments, {H}Y horizon, L0={rigor['score']}/{rigor['max_score']}{m_note})"
     )

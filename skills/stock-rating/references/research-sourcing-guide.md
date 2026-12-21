@@ -1,6 +1,6 @@
-# 三通道权威投研信源与取数手册 (`research-sourcing-guide` v3.6)
+# 三通道权威投研信源与取数手册 (`research-sourcing-guide` v4.0)
 
-> **核心目标**：为 `stock-rating` v3.6 的 **R7 研究深度硬门禁**提供可落地、可交叉验证、可追溯的高质量信息源采集路径。
+> **核心目标**：为 `stock-rating` v4.0 的 **R7 研究深度硬门禁**提供可落地、可交叉验证、可追溯的高质量信息源采集路径。
 > 三通道互补协作：**Alpha派 OpenPai / PaiWork A2A**（A/港/美股深度框架、公告原文与结构化数据）＋ **智堡 `wisburg` MCP**（外资投行研报、电话会纪要与宏观序列）＋ **公开市场靠谱渠道白名单**（监管/协会/临床/行业数据库与一线财经媒体）。
 
 ---
@@ -23,8 +23,8 @@
 - **禁止**使用工作区 `.venv/bin/python3`（Python 3.9，含 `str | None` 语法报错）或系统 Python 调用 `alphapai_client.py`。
 - **必须**使用 Alpha派专用虚拟环境（Python 3.12）：
   ```bash
-  ALPHAPAI_PY=/Users/hengjie/.gemini/config/skills/alphapai-research/.venv/bin/python3
-  ALPHAPAI_CLI=/Users/hengjie/.gemini/config/skills/alphapai-research/scripts/alphapai_client.py
+  ALPHAPAI_PY="${ALPHAPAI_PY:-$HOME/.gemini/config/skills/alphapai-research/.venv/bin/python3}"
+  ALPHAPAI_CLI="${ALPHAPAI_CLI:-$HOME/.gemini/config/skills/alphapai-research/scripts/alphapai_client.py}"
   ```
 
 ### 2. 意图路由硬纪律
