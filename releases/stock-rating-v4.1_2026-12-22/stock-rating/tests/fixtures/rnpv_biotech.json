@@ -1,0 +1,70 @@
+{
+  "schema_version": "4.0",
+  "code": "09992.HK",
+  "name": "示例创新药企",
+  "archetype": "biotech_pipeline",
+  "valuation_method": "rnpv",
+  "currency": "CNY",
+  "price_currency": "HKD",
+  "unit": "亿元",
+  "fx_rate": 0.92,
+  "base_year": 2025,
+  "price_date": "2026-12-21",
+  "current_price": 40.0,
+  "shares": 2.0,
+  "rf": 0.035,
+  "erp": 0.055,
+  "beta": 1.2,
+  "capital_structure": {"cash": 35.0, "short_debt": 0.0, "long_debt": 5.0},
+  "rnpv_model": {
+    "peak_sales_multiple": 3.5,
+    "annual_overhead_after_tax": 3.0,
+    "horizon_years": 12,
+    "pipelines": [
+      {
+        "name": "核心ADC管线X",
+        "phase": "Phase III",
+        "launch_year": 2027,
+        "peak_year": 2032,
+        "loe_year": 2037,
+        "pos": 0.70,
+        "peak_sales": 60.0,
+        "net_margin": 0.35,
+        "remaining_rd": 4.0,
+        "rationale": "头对头数据显著优效，出海授权已落地",
+        "source_ids": ["S1", "S2"],
+        "deep_dive": {
+          "business_essence": "新一代ADC靶向偶联药物凭借高治疗窗与差异化毒素载荷实现BIC临床替代。",
+          "competitors": [{"name": "竞品药企A", "positioning": "同类一线疗法", "edge": "先发商业化"}],
+          "forward_judgments": ["2027年获批纳入医保放量", "海外联合疗法三期读出催化PoS上修"]
+        }
+      }
+    ],
+    "pipeline_catalog": [
+      {"name": "核心ADC管线X", "phase": "Phase III", "target": "TROP2", "included": true}
+    ]
+  },
+  "scenarios": [
+    {"name": "悲观情景", "weight": 0.25, "overrides": {"pos_multiplier": 0.7}},
+    {"name": "基准情景", "weight": 0.50, "overrides": {}},
+    {"name": "乐观情景", "weight": 0.25, "overrides": {"pos_multiplier": 1.2}}
+  ],
+  "variant_perception": {
+    "market_implied_summary": "现价隐含核心ADC管线成功率或海外商业化峰值大幅低于内部基准预期。",
+    "key_disagreements": [
+      {
+        "assumption": "核心管线PoS与海外峰值销售",
+        "why_market_wrong": "市场未充分定价一线适应症拓展潜力。",
+        "falsifier": "核心三期临床OS主要终点未达标",
+        "catalyst_date": "2027-06-05",
+        "source_ids": ["S2"]
+      }
+    ]
+  },
+  "sources": [
+    {"id": "S1", "title": "药企2025年报", "category": "公告/财报", "url": "https://example.com/p1"},
+    {"id": "S2", "title": "ClinicalTrials试验数据", "category": "行业数据", "url": "https://example.com/p2"},
+    {"id": "S3", "title": "竞品ADC头对头对比", "category": "竞品/同业", "url": "https://example.com/p3"},
+    {"id": "S4", "title": "创新药行业研报", "category": "机构研报", "url": "https://example.com/p4"}
+  ]
+}

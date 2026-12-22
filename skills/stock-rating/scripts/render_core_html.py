@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-三维股票评级体系 · 通用离线单页核心结论 HTML 渲染器 (render_core_html.py v3.1)
+三维股票评级体系 · 通用离线单页核心结论 HTML 渲染器 (render_core_html.py v4.1, schema_version="4.0")
 
 纯 Python 3.9+ 标准库实现，零外部依赖。
 输入：
@@ -16,7 +16,7 @@
 特性：
   1. 默认自动内联 ../resources/echarts.min.js，产出真正单文件离线 HTML（无需散落 echarts.min.js）。
   2. 自动从 model.json & dcf_result.json 生成双方法二维敏感性热力表与 4 张 ECharts 交互图表。
-  3. 100% 向下兼容 v1 与 v2，并全面适配 v3.1 四大估值引擎（DCF / 金融 RI / 创新药 rNPV / 集团地产 SOTP）：
+  3. 100% 向下兼容 v1 与 v2，并全面适配 v4.1 四大估值引擎（DCF / 金融 RI / 创新药 rNPV / 集团地产 SOTP）：
      按 valuation_method 与 method_labels 动态适配标题、KPI、敏感性表、图表及专属明细表；
      自动展示 coverage_status=="limited" 覆盖提示、方法分歧 >25% 警示及创新药无 EPS 时隐藏假 PE。
   4. 结构化读取 resonance_score / resonance_dims（支持 3.5/4 等半档），杜绝正则错解析。
@@ -28,6 +28,7 @@
 import argparse
 import html as html_lib
 import json
+import math
 import os
 import re
 import sys
@@ -165,15 +166,34 @@ def _render_dict_list_table(items: Any, title: str, key_map: Optional[Dict[str, 
                     cell_html = " ".join(f"<code>{esc_plain(x)}</code>" for x in v) if v else "—"
                 else:
                     cell_html = esc_plain("、".join(str(x) for x in v))
+            elif v is None:
+                cell_html = "—"
             elif k == "confidence":
-                vs = str(v)
-                bcls = "b-ok" if vs in ("高", "high") else ("b-warn" if vs in ("中", "medium") else "b-info")
-                cell_html = f'<span class="badge {bcls}">{esc_plain(vs)}</span>' if vs else "—"
+                vs = str(v).strip()
+                if not vs:
+                    cell_html = "—"
+                else:
+                    bcls = "b-ok" if vs.lower() in ("高", "high") else ("b-warn" if vs.lower() in ("中", "medium") else "b-info")
+                    vlbl = {"high": "高", "medium": "中", "low": "低"}.get(vs.lower(), vs)
+                    cell_html = f'<span class="badge {bcls}">{esc_plain(vlbl)}</span>'
             elif k in ("source_ids", "source_id") and str(v).strip():
                 cell_html = " ".join(f"<code>{esc_plain(p.strip())}</code>" for p in str(v).split(",") if p.strip())
             elif isinstance(v, (int, float)) and not isinstance(v, bool):
-                tds.append(f'<td class="num">{v:,.2f}</td>' if abs(v) < 10000 else f'<td class="num">{v:,.0f}</td>')
-                continue
+                try:
+                    fv = float(v)
+                except (TypeError, ValueError):
+                    tds.append('<td class="num">—</td>')
+                    continue
+                if not math.isfinite(fv):
+                    tds.append('<td class="num">—</td>')
+                    continue
+                elif isinstance(v, int):
+                    is_yr = ("year" in k.lower() or "年" in str(kmap.get(k, "")))
+                    tds.append(f'<td class="num">{v}</td>' if (is_yr and 1900 <= v <= 2100) else f'<td class="num">{v:,d}</td>')
+                    continue
+                else:
+                    tds.append(f'<td class="num">{fv:,.2f}</td>' if abs(fv) < 10000 else f'<td class="num">{fv:,.0f}</td>')
+                    continue
             else:
                 cell_html = esc_plain(v) if str(v).strip() else "—"
             tds.append(f"<td>{cell_html}</td>")
@@ -2188,6 +2208,48 @@ def rolling_ma(arr: List[Optional[float]], w: int) -> List[Optional[float]]:
     return out
 
 
+def _normalize_kline_input(raw: Any) -> Dict[str, Any]:
+    """统一兼容 {dates, closes, ...} 字典与 [{date, close, volume}, ...] 列表两种 kline.json 格式。"""
+    if isinstance(raw, dict):
+        return raw if raw.get("dates") else {}
+    if isinstance(raw, list):
+        rows: List[Tuple[str, float, Optional[float]]] = []
+        has_vol = False
+        for row in raw:
+            if not isinstance(row, dict) or row.get("close") is None:
+                continue
+            try:
+                c_val = float(row["close"])
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(c_val) or c_val <= 0.0:
+                continue
+            v_val: Optional[float] = None
+            v_raw = row.get("volume")
+            if v_raw is not None:
+                try:
+                    vf = float(v_raw)
+                    if math.isfinite(vf):
+                        v_val = vf
+                        has_vol = True
+                except (TypeError, ValueError):
+                    v_val = None
+            rows.append((str(row.get("date") or ""), c_val, v_val))
+        if not rows:
+            return {}
+        if all(bool(r[0]) for r in rows):
+            rows.sort(key=lambda r: r[0])
+        out: Dict[str, Any] = {
+            "dates": [r[0] for r in rows],
+            "closes": [r[1] for r in rows],
+            "events": [],
+        }
+        if has_vol:
+            out["volumes"] = [r[2] for r in rows]
+        return out
+    return {}
+
+
 def build_chart_js(
     M: Dict[str, Any],
     R: Dict[str, Any],
@@ -2205,57 +2267,157 @@ def build_chart_js(
     net_debt = _sfloat(R.get("net_debt"), 0.0) or 0.0
     net_cash_per_sh = (-net_debt / shares / fx_rate) if (vm != "residual_income" and net_debt < 0 and shares > 0 and fx_rate > 0) else None
 
-    # 1. Scenarios chart data
+    # 1. Scenarios Football Field data (方案 A：投行经典区间胶囊 + 哑铃中枢点)
+    m1_lbl = meta["m1_name"]
+    m2_lbl = meta["m2_name"]
     sc_list = list(R.get("scenarios") or [])
-    # 排列顺序：悲观 -> 基准 -> 概率加权 -> 乐观（若能识别名称）
-    def sc_sort_key(item: Dict[str, Any]) -> int:
-        nm = item.get("name", "")
-        if "悲" in nm or "Bear" in nm:
-            return 0
-        if "基" in nm or "Base" in nm:
-            return 1
-        if "乐" in nm or "Bull" in nm:
-            return 3
-        return 2
-
-    sc_sorted = sorted(sc_list, key=sc_sort_key)
-    sc_labels: List[str] = []
-    sc_pgm: List[float] = []
-    sc_em: List[float] = []
-    sc_mid: List[float] = []
-
     weighted = R.get("weighted")
-    inserted_weighted = False
+    fva_sc = R.get("fair_value_anchor") if isinstance(R.get("fair_value_anchor"), dict) else None
+    raw_sv_sc = str(R.get("schema_version") or M.get("schema_version") or "1.0").strip().lstrip("vV")
+    sv_major_sc = int(raw_sv_sc.split(".")[0]) if raw_sv_sc.split(".")[0].isdigit() else 1
+
+    def _pct_vs_cur(v: Optional[float]) -> Optional[float]:
+        if v is None or cur_px <= 0:
+            return None
+        return round((float(v) / cur_px - 1.0) * 100.0, 1)
+
+    def _fmt_pct(p: Optional[float]) -> str:
+        if p is None:
+            return ""
+        return f"{p:+.1f}%"
+
+    def _sc_kind(nm: str) -> str:
+        if "悲" in nm or "压力" in nm or "熊" in nm or "Bear" in nm or "bear" in nm:
+            return "bear"
+        if "乐" in nm or "牛" in nm or "Bull" in nm or "bull" in nm:
+            return "bull"
+        return "base"
+
+    def _sc_order(item: Dict[str, Any]) -> int:
+        k = _sc_kind(item.get("name", ""))
+        return {"bull": 0, "base": 1, "bear": 2}.get(k, 1)
+
+    sc_sorted = sorted(sc_list, key=_sc_order)
+    football_rows: List[Dict[str, Any]] = []
+
+    def _make_sc_row(lbl: str, kind: str, m1_v: float, m2_v: float, mid_v: float, extra_note: str = "") -> Dict[str, Any]:
+        lo = round(min(m1_v, m2_v, mid_v), 2)
+        hi = round(max(m1_v, m2_v, mid_v), 2)
+        pct = _pct_vs_cur(mid_v)
+        pct_s = _fmt_pct(pct)
+        r_txt = f"{mid_v:.2f}  ({pct_s})" if pct_s else f"{mid_v:.2f}"
+        tip_lines = [
+            f"<b>{html_lib.escape(lbl)}</b>",
+            f"{html_lib.escape(m1_lbl)}：<b>{m1_v:.2f}</b> {html_lib.escape(p_ccy)}",
+            f"{html_lib.escape(m2_lbl)}：<b>{m2_v:.2f}</b> {html_lib.escape(p_ccy)}",
+            f"主锚 / 中枢：<b>{mid_v:.2f}</b> {html_lib.escape(p_ccy)}" + (f"（相对现价 {pct_s}）" if pct_s else ""),
+        ]
+        if extra_note:
+            tip_lines.append(f"<span style='color:#6B7280'>{html_lib.escape(extra_note)}</span>")
+        return {
+            "label": lbl,
+            "kind": kind,
+            "low": lo,
+            "high": hi,
+            "mid": round(mid_v, 2),
+            "m1": round(m1_v, 2),
+            "m2": round(m2_v, 2),
+            "outer_low": None,
+            "outer_high": None,
+            "vs_cur_pct": pct,
+            "right_text": r_txt,
+            "tooltip_html": "<br/>".join(tip_lines),
+        }
+
+    # 第 1 行：★ 概率加权主锚（高亮）
+    if weighted:
+        w_m1 = float(weighted["weighted_pgm"])
+        w_m2 = float(weighted["weighted_em"])
+        if sv_major_sc >= 4 and fva_sc and fva_sc.get("value") is not None:
+            w_mid = float(fva_sc["value"])
+            w_note = f"切回主估值 M1（{fva_sc.get('anchor_source')}）" if fva_sc.get("switched") else "双方法分歧 ≤25%，取加权均值"
+        else:
+            w_mid = float(weighted["weighted_mid"])
+            w_note = ""
+        football_rows.append(_make_sc_row("★ 概率加权主锚", "anchor", w_m1, w_m2, w_mid, w_note))
+    elif R.get("base"):
+        b_m1 = float(R["base"]["pgm"]["value_per_share"])
+        b_m2 = float(R["base"]["em"]["value_per_share"])
+        b_mid = float(R["valuation_range"]["base_mid"])
+        football_rows.append(_make_sc_row("★ 基准估值中枢", "anchor", b_m1, b_m2, b_mid))
+
+    # 第 2–4 行：乐观 / 基准 / 悲观
     for sc in sc_sorted:
         nm = sc["name"]
         wt = int(round(float(sc["weight"]) * 100))
-        if weighted and not inserted_weighted and sc_sort_key(sc) >= 3:
-            sc_labels.append("概率加权中枢")
-            sc_pgm.append(round(float(weighted["weighted_pgm"]), 2))
-            sc_em.append(round(float(weighted["weighted_em"]), 2))
-            sc_mid.append(round(float(weighted["weighted_mid"]), 2))
-            inserted_weighted = True
-        sc_labels.append(f"{nm} ({wt}%)")
-        sc_pgm.append(round(float(sc["pgm_vps"]), 2))
-        sc_em.append(round(float(sc["em_vps"]), 2))
-        sc_mid.append(round(float(sc["mid_vps"]), 2))
-    if weighted and not inserted_weighted:
-        sc_labels.append("概率加权中枢")
-        sc_pgm.append(round(float(weighted["weighted_pgm"]), 2))
-        sc_em.append(round(float(weighted["weighted_em"]), 2))
-        sc_mid.append(round(float(weighted["weighted_mid"]), 2))
-    if not sc_labels:
-        sc_labels = ["基准情景"]
-        sc_pgm = [round(float(R["base"]["pgm"]["value_per_share"]), 2)]
-        sc_em = [round(float(R["base"]["em"]["value_per_share"]), 2)]
-        sc_mid = [round(float(R["valuation_range"]["base_mid"]), 2)]
+        kind = _sc_kind(nm)
+        football_rows.append(
+            _make_sc_row(f"{nm} ({wt}%)", kind, float(sc["pgm_vps"]), float(sc["em_vps"]), float(sc["mid_vps"]))
+        )
+
+    # 第 5 行：可比同行估值独立成行（底层浅条 P10–P90，核心矩形 P25–P75，中央圆点中位数）
+    comps_band = R.get("comps_band") or {}
+    has_comps_row = False
+    if isinstance(comps_band, dict) and comps_band.get("implied_vps_p25") is not None and comps_band.get("implied_vps_p75") is not None:
+        cp25 = round(float(comps_band["implied_vps_p25"]), 2)
+        cp75 = round(float(comps_band["implied_vps_p75"]), 2)
+        if cp75 > cp25 and cp75 > 0:
+            cp10 = round(float(comps_band["implied_vps_p10"]), 2) if comps_band.get("implied_vps_p10") is not None else cp25
+            cp90 = round(float(comps_band["implied_vps_p90"]), 2) if comps_band.get("implied_vps_p90") is not None else cp75
+            cmed = round(float(comps_band["implied_vps_median"]), 2) if comps_band.get("implied_vps_median") is not None else round((cp25 + cp75) / 2.0, 2)
+            cp_pct = _pct_vs_cur(cmed)
+            cp_pct_s = _fmt_pct(cp_pct)
+            peer_n = comps_band.get("peer_count") or ""
+            raw_basis = str(comps_band.get("basis") or "pe_ntm").strip().lower()
+            basis_lbl = {
+                "pe_ntm": "前瞻 PE",
+                "pe_ttm": "滚动 PE",
+                "pb": "市净率 PB",
+                "ps": "市销率 PS",
+                "ev_ebitda": "EV/EBITDA",
+            }.get(raw_basis, raw_basis.upper())
+            peer_hdr = f"{html_lib.escape(str(peer_n))} 家 · {html_lib.escape(basis_lbl)}" if peer_n else html_lib.escape(basis_lbl)
+            football_rows.append({
+                "label": "可比同行估值",
+                "kind": "comps",
+                "low": max(0.0, cp25),
+                "high": cp75,
+                "mid": cmed,
+                "m1": cp75,
+                "m2": max(0.0, cp25),
+                "outer_low": max(0.0, cp10),
+                "outer_high": cp90,
+                "vs_cur_pct": cp_pct,
+                "right_text": f"中位 {cmed:.2f}" + (f"  ({cp_pct_s})" if cp_pct_s else ""),
+                "tooltip_html": "<br/>".join([
+                    f"<b>可比同行估值（{peer_hdr}）</b>",
+                    f"核心合理区间：<b>{cp25:.2f} – {cp75:.2f}</b> {html_lib.escape(p_ccy)}（同业 P25–P75，剔除最高/最低 25% 极值）",
+                    f"宽幅参考区间：{cp10:.2f} – {cp90:.2f} {html_lib.escape(p_ccy)}（P10–P90）",
+                    f"行业中位数：<b>{cmed:.2f}</b> {html_lib.escape(p_ccy)}" + (f"（相对现价 {cp_pct_s}）" if cp_pct_s else ""),
+                ]),
+            })
+            has_comps_row = True
+
+    sc_labels = [rw["label"] for rw in football_rows]
 
     # Reference markLines
     anchors = [
         {
             "xAxis": round(cur_px, 2),
-            "lineStyle": {"color": "#C0392B", "width": 2, "type": "dashed"},
-            "label": {"formatter": f"现价 {cur_px:.2f} {p_ccy}", "position": "insideEndTop", "color": "#C0392B"},
+            "lineStyle": {"color": "#C0392B", "width": 1.8, "type": "dashed"},
+            "label": {
+                "formatter": f"现价 {cur_px:.2f} {p_ccy}",
+                "position": "start",
+                "distance": 8,
+                "color": "#B03A2E",
+                "fontSize": 11,
+                "fontWeight": "bold",
+                "backgroundColor": "#FDECEA",
+                "borderColor": "#F5B7B1",
+                "borderWidth": 1,
+                "padding": [3, 7],
+                "borderRadius": 10,
+            },
         }
     ]
     if C.get("scenario_anchors"):
@@ -2266,7 +2428,8 @@ def build_chart_js(
                     "lineStyle": {"color": anc.get("color", "#8A6100"), "width": 1.5, "type": "dotted"},
                     "label": {
                         "formatter": anc.get("label", f"{anc['value']}"),
-                        "position": anc.get("position", "insideStartTop" if idx_a % 2 == 0 else "insideEndBottom"),
+                        "position": anc.get("position", "start"),
+                        "distance": anc.get("distance", 24 + (idx_a % 2) * 16),
                         "color": anc.get("color", "#8A6100"),
                     },
                 }
@@ -2280,7 +2443,7 @@ def build_chart_js(
                     {
                         "xAxis": round(bvps_px, 2),
                         "lineStyle": {"color": "#1E8449", "width": 1.5, "type": "dotted"},
-                        "label": {"formatter": f"期初 BVPS {bvps_px:.2f}", "position": "insideStartTop", "color": "#1E8449"},
+                        "label": {"formatter": f"期初 BVPS {bvps_px:.2f}", "position": "start", "distance": 24, "color": "#1E8449"},
                     }
                 )
     elif vm == "sotp":
@@ -2292,7 +2455,7 @@ def build_chart_js(
                     {
                         "xAxis": round(pre_nav_sh, 2),
                         "lineStyle": {"color": "#1E8449", "width": 1.5, "type": "dotted"},
-                        "label": {"formatter": f"折前 NAV {pre_nav_sh:.2f}", "position": "insideStartTop", "color": "#1E8449"},
+                        "label": {"formatter": f"折前 NAV {pre_nav_sh:.2f}", "position": "start", "distance": 24, "color": "#1E8449"},
                     }
                 )
     elif net_cash_per_sh is not None and net_cash_per_sh > 0.05 * cur_px:
@@ -2300,31 +2463,23 @@ def build_chart_js(
             {
                 "xAxis": round(net_cash_per_sh, 2),
                 "lineStyle": {"color": "#1E8449", "width": 1.5, "type": "dotted"},
-                "label": {"formatter": f"每股净现金 {net_cash_per_sh:.2f}", "position": "insideStartTop", "color": "#1E8449"},
+                "label": {"formatter": f"每股净现金 {net_cash_per_sh:.2f}", "position": "start", "distance": 24, "color": "#1E8449"},
             }
         )
 
-    # v4.0: 同业 P25–P75 区间带 markArea（仅作边界，绝不与 DCF 加权）
-    comps_band = R.get("comps_band") or {}
-    sc_mark_area: List[Any] = []
-    if isinstance(comps_band, dict) and comps_band.get("implied_vps_p25") is not None and comps_band.get("implied_vps_p75") is not None:
-        cp25 = round(float(comps_band["implied_vps_p25"]), 2)
-        cp75 = round(float(comps_band["implied_vps_p75"]), 2)
-        if cp75 > cp25 and cp75 > 0:
-            sc_mark_area.append([
-                {"name": f"同业 P25–P75 ({cp25:.1f}–{cp75:.1f})", "xAxis": max(0.0, cp25), "itemStyle": {"color": "rgba(46,134,171,0.10)"}, "label": {"color": "#1F4E79", "fontSize": 10, "position": "insideTop"}},
-                {"xAxis": cp75},
-            ])
-
-    all_sc_vals = [x for x in (sc_pgm + sc_em + sc_mid + [a["xAxis"] for a in anchors]) if x is not None]
-    if sc_mark_area:
-        all_sc_vals.append(float(sc_mark_area[0][1]["xAxis"]))
-    sc_xmax = round(max(all_sc_vals) * 1.18, 1) if (all_sc_vals and max(all_sc_vals) > 0) else 100
-    m1_lbl = meta["m1_name"]
-    m2_lbl = meta["m2_name"]
+    all_sc_vals: List[float] = [float(a["xAxis"]) for a in anchors if a.get("xAxis") is not None]
+    for rw in football_rows:
+        for kk in ("low", "high", "mid", "outer_low", "outer_high"):
+            vv = rw.get(kk)
+            if vv is not None:
+                all_sc_vals.append(float(vv))
+    sc_min_raw = min(all_sc_vals) if all_sc_vals else 0.0
+    sc_max_raw = max(all_sc_vals) if all_sc_vals else 100.0
+    sc_xmin = int(math.floor(sc_min_raw * 1.15)) if sc_min_raw < 0 else 0
+    sc_xmax = int(math.ceil(sc_max_raw * 1.12)) if sc_max_raw > 0 else 100
 
     # 2. K-line data
-    kline = kline_override or C.get("kline") or {}
+    kline = _normalize_kline_input(kline_override if kline_override is not None else C.get("kline"))
     k_dates = kline.get("dates", [])
     k_closes = [round(float(x), 2) if x is not None else None for x in kline.get("closes", [])]
     k_vols = [round(float(x), 2) if x is not None else 0 for x in kline.get("volumes", [])]
@@ -2459,12 +2614,13 @@ def build_chart_js(
         "m2Label": m2_lbl,
         "scenarios": {
             "labels": sc_labels,
-            "pgm": sc_pgm,
-            "em": sc_em,
-            "mid": sc_mid,
+            "rows": football_rows,
+            "hasComps": has_comps_row,
             "anchors": anchors,
-            "markArea": sc_mark_area,
+            "xmin": sc_xmin,
             "xmax": sc_xmax,
+            "m1Short": meta["m1_short"],
+            "m2Short": meta["m2_short"],
         },
         "kline": {
             "dates": k_dates,
@@ -2521,27 +2677,133 @@ def build_chart_js(
         "    return bottom;",
         "  }",
         "",
-        "  // 1. #chart-scenarios",
+        "  // 1. #chart-scenarios (方案 A：投行经典足球场区间胶囊图 + 哑铃中枢点)",
         "  var elScen = document.getElementById('chart-scenarios');",
         "  if (elScen) {",
-        "    var scLegend = [D.m1Label, D.m2Label, '情景中枢 (双方法均值)'];",
-        "    var scBottom = fitLegend(elScen, scLegend, 11, 28, 300);",
+        "    var ffRows = D.scenarios.rows || [];",
+        "    var scLegend = [D.m1Label, D.m2Label, '主锚 / 情景中枢'];",
+        "    if (D.scenarios.hasComps) scLegend.push('可比同行核心区间');",
+        "    var scPlotH = Math.max(170, ffRows.length * 42);",
+        "    var scAnchN = (D.scenarios.anchors && D.scenarios.anchors.length) ? D.scenarios.anchors.length : 1;",
+        "    var scTop = Math.max(42, 26 + Math.max(0, scAnchN - 1) * 18);",
+        "    var scBottom = fitLegend(elScen, scLegend, 11, scTop, scPlotH);",
+        "    elScen.style.height = Math.max(260, scTop + scPlotH + scBottom) + 'px';",
         "    var cScen = echarts.init(elScen);",
-        "    cScen.setOption({",
-        "      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, valueFormatter: function(v){ return Number(v).toFixed(2) + ' ' + D.pCcy; } },",
-        "      legend: { bottom: 4, left: 'center', data: scLegend },",
-        "      grid: { left: 112, right: 64, top: 28, bottom: scBottom },",
-        "      xAxis: { type: 'value', name: D.pCcy + ' / 股', min: 0, max: D.scenarios.xmax, splitLine: { lineStyle: { color: '#ECEEF1' } } },",
-        "      yAxis: { type: 'category', data: D.scenarios.labels },",
-        "      series: [",
-        "        { name: D.m1Label, type: 'bar', barGap: '15%', itemStyle: { color: '#5B8FB9', borderRadius: [0,4,4,0] }, label: { show: true, position: 'right', formatter: '{c}', fontSize: 11 }, data: D.scenarios.pgm },",
-        "        { name: D.m2Label, type: 'bar', itemStyle: { color: '#1F4E79', borderRadius: [0,4,4,0] }, label: { show: true, position: 'right', formatter: '{c}', fontSize: 11 }, data: D.scenarios.em },",
-        "        { name: '情景中枢 (双方法均值)', type: 'bar', itemStyle: { color: '#2E86AB', borderRadius: [0,4,4,0] }, label: { show: true, position: 'right', formatter: '{c}', fontWeight: 'bold', fontSize: 11 }, data: D.scenarios.mid,",
-        "          markLine: { symbol: 'none', label: { fontSize: 11, fontWeight: 'bold' }, data: D.scenarios.anchors },",
-        "          markArea: { silent: true, data: D.scenarios.markArea || [] } }",
-        "      ]",
+        "    var ffPal = {",
+        "      anchor: { fillStart: '#153A5B', fillEnd: '#1F4E79', border: '#102C46', barH: 19, midFill: '#D4A017', midStroke: '#FFFFFF', text: '#102C46', m1Bar: '#38BDF8', m2Bar: '#E2E8F0', m2Stroke: '#102C46' },",
+        "      bull:   { fillStart: '#D8EEF7', fillEnd: '#B8DEEE', border: '#2E86AB', barH: 16, midFill: '#1F4E79', midStroke: '#FFFFFF', text: '#1F4E79', m1Bar: '#0EA5E9', m2Bar: '#1F4E79' },",
+        "      base:   { fillStart: '#CFE3F2', fillEnd: '#9EC5E2', border: '#1F4E79', barH: 16, midFill: '#1F4E79', midStroke: '#FFFFFF', text: '#1F4E79', m1Bar: '#0EA5E9', m2Bar: '#1F4E79' },",
+        "      bear:   { fillStart: '#F7E1DF', fillEnd: '#ECC5C0', border: '#C0564B', barH: 16, midFill: '#C0392B', midStroke: '#FFFFFF', text: '#943126', m1Bar: '#C0392B', m2Bar: '#7B241C' },",
+        "      comps:  { fillStart: '#DFF2EA', fillEnd: '#BDE4D5', border: '#1E8449', barH: 14, midFill: '#1E8449', midStroke: '#FFFFFF', text: '#145A32' }",
+        "    };",
+        "    var ffSeriesData = ffRows.map(function (rw, idx) {",
+        "      return { value: [idx, rw.low, rw.high, rw.mid, rw.m1, rw.m2], row: rw };",
         "    });",
-        "    refits.push(function () { cScen.setOption({ grid: { bottom: fitLegend(elScen, scLegend, 11, 28, 300) } }); cScen.resize(); });",
+        "    function mkDiamond(cx, cy, r) {",
+        "      return [[cx, cy - r], [cx + r, cy], [cx, cy + r], [cx - r, cy]];",
+        "    }",
+        "    var ffSeries = [{",
+        "      name: '估值区间',",
+        "      type: 'custom',",
+        "      silent: false,",
+        "      z: 3,",
+        "      renderItem: function (params, api) {",
+        "        var idx = api.value(0);",
+        "        var rw = ffRows[idx];",
+        "        if (!rw) return null;",
+        "        var pal = ffPal[rw.kind] || ffPal.base;",
+        "        var pLow = api.coord([rw.low, idx]);",
+        "        var pHigh = api.coord([rw.high, idx]);",
+        "        var pMid = api.coord([rw.mid, idx]);",
+        "        var pM1 = api.coord([rw.m1, idx]);",
+        "        var pM2 = api.coord([rw.m2, idx]);",
+        "        var cy = pMid[1];",
+        "        var x1 = Math.min(pLow[0], pHigh[0]);",
+        "        var x2 = Math.max(pLow[0], pHigh[0]);",
+        "        var rawW = x2 - x1;",
+        "        var barW = Math.max(6, rawW);",
+        "        if (rawW < 6) { var pad = (6 - rawW) / 2; x1 -= pad; x2 += pad; }",
+        "        var barH = pal.barH;",
+        "        var children = [];",
+        "        if (rw.kind === 'comps' && rw.outer_low !== null && rw.outer_high !== null) {",
+        "          var pOL = api.coord([rw.outer_low, idx]);",
+        "          var pOH = api.coord([rw.outer_high, idx]);",
+        "          children.push({ type: 'rect', shape: { x: pOL[0], y: cy - 3, width: Math.max(2, pOH[0] - pOL[0]), height: 6, r: 1.5 }, style: { fill: '#E5EBF0' } });",
+        "        }",
+        "        children.push({",
+        "          type: 'rect',",
+        "          shape: { x: x1, y: cy - barH / 2, width: barW, height: barH, r: 2 },",
+        "          style: {",
+        "            fill: new echarts.graphic.LinearGradient(0, 0, 1, 0, [{ offset: 0, color: pal.fillStart }, { offset: 1, color: pal.fillEnd }]),",
+        "            stroke: pal.border,",
+        "            lineWidth: rw.kind === 'anchor' ? 1.5 : 1.1,",
+        "            shadowBlur: rw.kind === 'anchor' ? 6 : 0,",
+        "            shadowColor: 'rgba(21,58,91,0.18)',",
+        "            shadowOffsetY: 2",
+        "          }",
+        "        });",
+        "        if (rw.kind === 'comps') {",
+        "          children.push({ type: 'rect', shape: { x: pLow[0] - 1.25, y: cy - barH / 2 - 2, width: 2.5, height: barH + 4, r: 1 }, style: { fill: '#1E8449' } });",
+        "          children.push({ type: 'rect', shape: { x: pHigh[0] - 1.25, y: cy - barH / 2 - 2, width: 2.5, height: barH + 4, r: 1 }, style: { fill: '#1E8449' } });",
+        "          children.push({ type: 'circle', shape: { cx: pMid[0], cy: cy, r: 5.5 }, style: { fill: pal.midFill, stroke: '#FFFFFF', lineWidth: 2 } });",
+        "          if (barW >= 54) {",
+        "            children.push({ type: 'text', silent: true, style: { x: pLow[0], y: cy + barH / 2 + 3, text: rw.low.toFixed(2), fill: '#6B7280', font: '10px sans-serif', textAlign: 'center', textVerticalAlign: 'top' } });",
+        "            children.push({ type: 'text', silent: true, style: { x: pHigh[0], y: cy + barH / 2 + 3, text: rw.high.toFixed(2), fill: '#6B7280', font: '10px sans-serif', textAlign: 'center', textVerticalAlign: 'top' } });",
+        "          }",
+        "        } else {",
+        "          var m2Style = { fill: pal.m2Bar };",
+        "          if (pal.m2Stroke) { m2Style.stroke = pal.m2Stroke; m2Style.lineWidth = 0.7; }",
+        "          children.push({ type: 'rect', shape: { x: pM2[0] - 1.75, y: cy - barH / 2 - 2, width: 3.5, height: barH + 4, r: 1 }, style: m2Style });",
+        "          children.push({ type: 'rect', shape: { x: pM1[0] - 1.75, y: cy - barH / 2 - 2, width: 3.5, height: barH + 4, r: 1 }, style: { fill: pal.m1Bar } });",
+        "          var dR = rw.kind === 'anchor' ? 7.5 : 6;",
+        "          children.push({ type: 'polygon', shape: { points: mkDiamond(pMid[0], cy, dR) }, style: { fill: pal.midFill, stroke: pal.midStroke, lineWidth: 1.8 } });",
+        "          if (barW >= 56) {",
+        "            var loVal = rw.m2 <= rw.m1 ? rw.m2 : rw.m1;",
+        "            var hiVal = rw.m2 <= rw.m1 ? rw.m1 : rw.m2;",
+        "            children.push({ type: 'text', silent: true, style: { x: x1, y: cy + barH / 2 + 3, text: loVal.toFixed(2), fill: '#6B7280', font: '10px sans-serif', textAlign: 'center', textVerticalAlign: 'top' } });",
+        "            children.push({ type: 'text', silent: true, style: { x: x2, y: cy + barH / 2 + 3, text: hiVal.toFixed(2), fill: '#6B7280', font: '10px sans-serif', textAlign: 'center', textVerticalAlign: 'top' } });",
+        "          }",
+        "        }",
+        "        var rightAnchorX = (rw.kind === 'comps' && rw.outer_high !== null) ? Math.max(x2, api.coord([rw.outer_high, idx])[0]) : x2;",
+        "        var rColor = (rw.kind === 'comps') ? '#145A32' : ((rw.vs_cur_pct !== null && rw.vs_cur_pct < 0) ? '#B03A2E' : (rw.kind === 'anchor' ? '#102C46' : '#1F4E79'));",
+        "        children.push({",
+        "          type: 'text', silent: true,",
+        "          style: { x: rightAnchorX + 10, y: cy, text: rw.right_text, fill: rColor, font: (rw.kind === 'anchor' ? 'bold 12px' : '600 11px') + ' sans-serif', textAlign: 'left', textVerticalAlign: 'middle' }",
+        "        });",
+        "        return { type: 'group', children: children };",
+        "      },",
+        "      data: ffSeriesData,",
+        "      encode: { x: [1, 2], y: [0] },",
+        "      markLine: { symbol: 'none', silent: true, z: 2, data: D.scenarios.anchors }",
+        "    }];",
+        "    // 图例代理系列（空数据，仅用于呈现清爽图例）",
+        "    ffSeries.push({ name: D.m1Label, type: 'scatter', symbol: 'rect', symbolSize: [4, 13], itemStyle: { color: '#0EA5E9' }, data: [] });",
+        "    ffSeries.push({ name: D.m2Label, type: 'scatter', symbol: 'rect', symbolSize: [4, 13], itemStyle: { color: '#1F4E79' }, data: [] });",
+        "    ffSeries.push({ name: '主锚 / 情景中枢', type: 'scatter', symbol: 'diamond', symbolSize: 11, itemStyle: { color: '#D4A017', borderColor: '#153A5B', borderWidth: 1 }, data: [] });",
+        "    if (D.scenarios.hasComps) {",
+        "      ffSeries.push({ name: '可比同行核心区间', type: 'scatter', symbol: 'rect', symbolSize: [14, 8], itemStyle: { color: '#BDE4D5', borderColor: '#1E8449', borderWidth: 1 }, data: [] });",
+        "    }",
+        "    cScen.setOption({",
+        "      tooltip: {",
+        "        trigger: 'item',",
+        "        backgroundColor: 'rgba(255,255,255,0.97)',",
+        "        borderColor: '#D6DCE5',",
+        "        borderWidth: 1,",
+        "        textStyle: { color: '#1F2937', fontSize: 12 },",
+        "        formatter: function (p) { return (p && p.data && p.data.row) ? p.data.row.tooltip_html : ''; }",
+        "      },",
+        "      legend: { bottom: 4, left: 'center', selectedMode: false, itemGap: 18, textStyle: { fontSize: 11, color: '#4B5563' }, data: scLegend },",
+        "      grid: { left: 16, right: 148, top: scTop, bottom: scBottom, containLabel: true },",
+        "      xAxis: { type: 'value', name: D.pCcy + ' / 股', nameLocation: 'end', nameGap: 10, min: D.scenarios.xmin, max: D.scenarios.xmax, axisLabel: { showMaxLabel: false, color: '#6B7280' }, splitLine: { lineStyle: { color: '#EEF1F5', type: 'dashed' } }, axisLine: { lineStyle: { color: '#D1D5DB' } } },",
+        "      yAxis: { type: 'category', inverse: true, data: D.scenarios.labels, axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: true, lineStyle: { color: '#F3F4F6' } }, axisLabel: { fontSize: 12, color: function (v) { return v.indexOf('★') === 0 ? '#102C46' : '#374151'; }, fontWeight: function (v) { return v.indexOf('★') === 0 ? 'bold' : 'normal'; } } },",
+        "      series: ffSeries",
+        "    });",
+        "    refits.push(function () {",
+        "      var nb = fitLegend(elScen, scLegend, 11, scTop, scPlotH);",
+        "      elScen.style.height = Math.max(260, scTop + scPlotH + nb) + 'px';",
+        "      cScen.setOption({ grid: { bottom: nb } });",
+        "      cScen.resize();",
+        "    });",
         "  }",
         "",
         "  // 2. #chart-kline",
@@ -2558,7 +2820,7 @@ def build_chart_js(
         "      if (hasVol) {",
         "        kLegend.push(D.kline.volUnit);",
         "        var vMax = Math.max.apply(null, D.kline.vols) * 3.8;",
-        "        kYAxis.push({ type: 'value', name: D.kline.volUnit, max: Math.ceil(vMax), splitLine: { show: false }, axisLabel: { fontSize: 10 } });",
+        "        kYAxis.push({ type: 'value', name: D.kline.volUnit, max: Math.ceil(vMax), splitLine: { show: false }, axisLabel: { fontSize: 10, formatter: function(v){ return v >= 1e8 ? (v/1e8).toFixed(1) + '亿' : (v >= 1e4 ? Math.round(v/1e4) + '万' : v); } } });",
         "        kSeries.push({ name: D.kline.volUnit, type: 'bar', yAxisIndex: 1, itemStyle: { color: 'rgba(31,78,121,0.16)' }, data: D.kline.vols });",
         "      }",
         "      // 事件标注：小圆点 + 白底文字、上下交替；日期自动落到不晚于该日的最近交易日，price 可省略",
@@ -2569,25 +2831,27 @@ def build_chart_js(
         "        var k = di; while (k >= 0 && (D.kline.closes[k] === null || D.kline.closes[k] === undefined)) { k--; }",
         "        if (k < 0) { return; }",
         "        var price = (ev.price === undefined || ev.price === null) ? D.kline.closes[k] : ev.price;",
+        "        var posEv = (k >= D.kline.dates.length * 0.82) ? 'left' : ((k <= D.kline.dates.length * 0.12) ? 'right' : (i % 2 === 0 ? 'top' : 'bottom'));",
+        "        var distEv = (posEv === 'left' || posEv === 'right') ? 8 : 6;",
         "        mpData.push({ name: ev.name || ev.label, coord: [k, price], value: ev.label || ev.name, symbol: 'circle', symbolSize: 9,",
         "          itemStyle: { color: ev.color || '#C0392B' },",
-        "          label: { show: true, position: i % 2 === 0 ? 'top' : 'bottom', distance: 6, fontSize: 10, color: '#333', backgroundColor: '#fff', padding: [1, 3], borderRadius: 3 } });",
+        "          label: { show: true, position: posEv, distance: distEv, fontSize: 10, color: '#333', backgroundColor: '#fff', padding: [1, 3], borderRadius: 3 } });",
         "      });",
         "      kSeries.push({ name: D.kline.seriesName, type: 'line', smooth: false, showSymbol: false, lineStyle: { color: '#1F4E79', width: 2.2 }, data: D.kline.closes,",
         "        markPoint: mpData.length ? { animation: false, data: mpData } : undefined });",
         "      kSeries.push({ name: 'MA20', type: 'line', smooth: true, showSymbol: false, lineStyle: { color: '#E67E22', width: 1.4, type: 'dashed' }, data: D.kline.ma20 });",
         "      kSeries.push({ name: 'MA60', type: 'line', smooth: true, showSymbol: false, lineStyle: { color: '#1E8449', width: 1.4 }, data: D.kline.ma60 });",
-        "      var kBottom = fitLegend(elKline, kLegend, 11, 36, 280);",
+        "      var kBottom = fitLegend(elKline, kLegend, 11, 44, 280);",
         "      var cKline = echarts.init(elKline);",
         "      cKline.setOption({",
         "        tooltip: { trigger: 'axis', axisPointer: { type: 'cross' } },",
         "        legend: { bottom: 4, left: 'center', data: kLegend },",
-        "        grid: { left: 54, right: hasVol ? 58 : 26, top: 36, bottom: kBottom },",
+        "        grid: { left: 16, right: 16, top: 44, bottom: kBottom, containLabel: true },",
         "        xAxis: { type: 'category', data: D.kline.dates, axisLabel: { fontSize: 11 } },",
         "        yAxis: kYAxis,",
         "        series: kSeries",
         "      });",
-        "      refits.push(function () { cKline.setOption({ grid: { bottom: fitLegend(elKline, kLegend, 11, 36, 280) } }); cKline.resize(); });",
+        "      refits.push(function () { cKline.setOption({ grid: { bottom: fitLegend(elKline, kLegend, 11, 44, 280) } }); cKline.resize(); });",
         "    } else {",
         "      elKline.style.display = 'flex';",
         "      elKline.style.alignItems = 'center';",
@@ -2619,17 +2883,17 @@ def build_chart_js(
         "        data: D.rev.yoy",
         "      });",
         "    }",
-        "    var revBottom = fitLegend(elRev, revLegend, 11, 26, 250);",
+        "    var revBottom = fitLegend(elRev, revLegend, 11, 36, 250);",
         "    var cRev = echarts.init(elRev);",
         "    cRev.setOption({",
         "      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },",
         "      legend: { bottom: 4, left: 'center', textStyle: { fontSize: 11 }, data: revLegend },",
-        "      grid: { left: 60, right: D.rev.showLine ? 48 : 24, top: 26, bottom: revBottom },",
+        "      grid: { left: 16, right: 16, top: 36, bottom: revBottom, containLabel: true },",
         "      xAxis: { type: 'category', data: D.rev.years, axisLabel: { fontSize: 11 } },",
         "      yAxis: revYAxis,",
         "      series: revSeries",
         "    });",
-        "    refits.push(function () { cRev.setOption({ grid: { bottom: fitLegend(elRev, revLegend, 11, 26, 250) } }); cRev.resize(); });",
+        "    refits.push(function () { cRev.setOption({ grid: { bottom: fitLegend(elRev, revLegend, 11, 36, 250) } }); cRev.resize(); });",
         "  }",
         "",
         "  // 4. #chart-ufcf (分组柱状图 / SOTP 估值桥)",
@@ -2646,17 +2910,17 @@ def build_chart_js(
         "    if (!D.ufcf.isBridge) {",
         "      uSeries.push({ name: D.ufcf.s2Name, type: 'bar', itemStyle: { color: '#2E86AB' }, data: mapBarData(D.ufcf.pv, '#2E86AB') });",
         "    }",
-        "    var uBottom = fitLegend(elUfcf, uLegend, 11, 26, 250);",
+        "    var uBottom = fitLegend(elUfcf, uLegend, 11, 36, 250);",
         "    var cUfcf = echarts.init(elUfcf);",
         "    cUfcf.setOption({",
         "      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, valueFormatter: function(v){ return Number(v).toFixed(1) + ' ' + D.unit; } },",
         "      legend: { bottom: 4, left: 'center', data: uLegend },",
-        "      grid: { left: 60, right: 24, top: 26, bottom: uBottom },",
+        "      grid: { left: 16, right: 16, top: 36, bottom: uBottom, containLabel: true },",
         "      xAxis: { type: 'category', data: D.ufcf.years, axisLabel: { fontSize: 11 } },",
         "      yAxis: { type: 'value', name: D.unit, splitLine: { lineStyle: { color: '#ECEEF1' } } },",
         "      series: uSeries",
         "    });",
-        "    refits.push(function () { cUfcf.setOption({ grid: { bottom: fitLegend(elUfcf, uLegend, 11, 26, 250) } }); cUfcf.resize(); });",
+        "    refits.push(function () { cUfcf.setOption({ grid: { bottom: fitLegend(elUfcf, uLegend, 11, 36, 250) } }); cUfcf.resize(); });",
         "  }",
         "  window.__ratingRefit = function () { for (var i = 0; i < refits.length; i++) { refits[i](); } };",
         "})();",
@@ -3130,10 +3394,20 @@ def self_check(
         v = C.get(k) or C.get(f"{k}_html") or (C.get(f"{k}_rows") if k in ("four_vars", "resonance") else None)
         if not (isinstance(v, list) and v) and not (isinstance(v, str) and v.strip()):
             missing.append(k)
-    if not (kline_override or C.get("kline") or {}).get("dates"):
+    kline_norm = _normalize_kline_input(kline_override if kline_override is not None else C.get("kline"))
+    if not kline_norm.get("dates"):
         missing.append("kline.dates")
     if missing:
         incomplete.append("html_content.json 未填写：" + "、".join(missing))
+
+    fv_list = C.get("four_vars")
+    if isinstance(fv_list, list):
+        for idx_fv, fv_item in enumerate(fv_list, 1):
+            if not isinstance(fv_item, dict):
+                continue
+            fv_miss = [fk for fk in ("name", "verdict", "evidence", "impact") if not str(fv_item.get(fk) or "").strip()]
+            if fv_miss:
+                incomplete.append(f"four_vars 第 {idx_fv} 行缺少字段：{'、'.join(fv_miss)}")
 
     ph = [k for k in ("one_line_thesis",) + tuple(x for x in REQUIRED_LIST_KEYS if x != "monitor_discipline") if C.get(k) is not None and _has_placeholder(C.get(k))]
     if ph:
@@ -3146,7 +3420,7 @@ def self_check(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="三维股票评级体系 · 通用离线核心结论 HTML 渲染器 v3.1")
+    parser = argparse.ArgumentParser(description="三维股票评级体系 · 通用离线核心结论 HTML 渲染器 v4.1")
     parser.add_argument("--model", help="model.json 路径")
     parser.add_argument("--dcf", help="dcf_result.json 路径")
     parser.add_argument("--rating", default=None, help="rating_result.json 路径（推荐，自动补全三维评级/结构化共振/置信度/作废红线）")

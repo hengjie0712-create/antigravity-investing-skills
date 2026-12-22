@@ -2,6 +2,25 @@
 
 本文件记录 `stock-rating` 的真实已发布变更。历史版本发布前的架构评估与设计蓝图见公开备份仓 `releases/*/evaluation_docs/`（其中 AI 工程打分仅作内部重构自检参考，不代表外部实证检验）。
 
+## v4.1 (2026-12-22) — K/M/D 护栏正交化、足球场估值锚图升级与全链路加固
+
+> 汇总并正式发布当日未打版的 `v4.0.2` 改动及后续 P1/P2/P3 代码与文档收口；数据契约 `schema_version` 维持 `"4.0"`，保持完全向下兼容。
+
+- **K/M/D 护栏正交化、分档下行阈值与覆写隔离**：
+  - `scripts/rating_engine.py` 解绑 `company == "C"` 无条件降档 `D` 逻辑；`C` 档仍禁止授予 `K`（申请 `K` 自动降为 `M`），估值合理时允许 `C*M` 并输出独立投研信号 `不入池/观察`（与 `D` 档 `谨慎/回避` 区分），`build_alternative_ratings` 补齐 `C` 档对应 `B*M` 替代口径。
+  - `severe_asymmetry` 强制降 `D` 护栏放宽为 `下行 ≥35% 且上行 ≤-10%`；**新增 `--d-override-rationale`** 将 D 护栏豁免与数值/轴覆写 `--override-rationale` 彻底隔离，且豁免时强制写入审计 `warnings`。
+  - `K` 档下行保护阈值按公司档位区分：`S/A` 档 `≤ 20.0%`，`B` 档 `≤ 15.0%`（`C` 档禁止 `K`）。清理旧版未使用 `DEFAULT_INVALIDATION_TRIGGERS` 死代码并统一复用。
+  - `derive_rating_from_evidence` 支持 `C1_niche_leader_share_gaining`（高度分散行业细分第一 + 下行期逆势抢份额）；统一 `G1 ≥ 10%`、`G3 > -2.0pct`、`(G1 且 G3) 或 G2 或 G4`、非强周期 `C3` 与 `C4_margin_improving`。
+- **HTML 足球场估值锚图升级、防裁切与通用 `kline.json` 适配**：
+  - `scripts/render_core_html.py` 将估值锚图（`#chart-scenarios`）升级为紧凑型矩形足球场区间图（`42px` 行高、`r: 2` 锐角矩形、双色加粗竖向端线区分双方法、中枢菱形），底部行与图例改为直白中文「**可比同行估值 / 可比同行核心区间**」（Tooltip 保留同业 P25–P75 说明）。
+  - 适配 `yAxis: { inverse: true }`，将 `现价`、`期初 BVPS`、`折前 NAV`、`每股净现金` 及自定义 `scenario_anchors` 全部参考线标签统一移至顶边 `position: "start"` 并错层 `distance` 与动态增高 `scTop`，彻底避免压住 X 轴刻度。
+  - 新增 `_normalize_kline_input()`，同时兼容 `{dates, closes, ...}` 字典与 `[{date, close, volume}, ...]` 列表格式（与 `rating_engine.py` 对齐）。
+  - 强制 `self_check` 校验 `four_vars[].impact` 等必填字段完整性；修复左轴截断（`containLabel: true`）与右端单位重叠（`showMaxLabel: false`）；CLI 描述更新为 `v4.1`。
+- **目录卫生与跨技能小加固**：
+  - `scripts/consistency_check.py` 的 `check_directory_hygiene` 新增拦截 `_data/qa/` 临时目检目录及 `_data/.DS_Store`、`__pycache__`。
+  - 配套 `reverse-dcf/scripts/reverse_dcf_engine.py` 支持可选 `capital_structure.hedged_operating_short_debt`（如黄金租赁等经营性对冲短债），不改变 `total_debt` / `net_debt` / `market_ev`，仅用于修正现金短债比排雷假红灯并保留全口径对比披露。
+- **文档全面对齐 `v4.1`**：修正 `SKILL.md` 中 `--ledger _ratings_ledger.csv` 路径并补齐 `--kline` 示例，更新 `references/report-structure.md`、`references/rating-framework.md` 与 `references/dcf-audit-standard.md` 全部旧版本号与图表/门禁描述，新增 `test_12_v41_hardening_and_html_football_field` 回归测试。
+
 ## v4.0.1 (2026-12-22) — 公开仓可移植性、文档与跨技能口径修正
 
 - **单元测试可移植性**：`tests/test_v40_regression.py` 将原 `test_07` 拆分为 `test_07a_excel_build_and_manifest_dcf_with_comps`（无 LibreOffice 也可运行，校验工作簿生成、清单、`可比估值` 表与零循环引用）和 `test_07b_excel_libreoffice_recalc`（加 `@unittest.skipUnless(audit_xlsx.find_soffice(), ...)`，缺少 LibreOffice 时优雅跳过）。

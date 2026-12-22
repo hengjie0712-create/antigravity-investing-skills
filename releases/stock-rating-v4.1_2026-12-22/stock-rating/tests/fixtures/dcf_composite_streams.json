@@ -1,0 +1,179 @@
+{
+  "schema_version": "4.0",
+  "code": "09991.HK",
+  "name": "示例平台科技",
+  "archetype": "internet_platform",
+  "valuation_method": "dcf",
+  "currency": "CNY",
+  "price_currency": "HKD",
+  "unit": "亿元",
+  "fx_rate": 0.92,
+  "base_year": 2025,
+  "horizon": 5,
+  "price_date": "2026-12-21",
+  "current_price": 30.0,
+  "shares": 40.0,
+  "rf": 0.035,
+  "erp": 0.055,
+  "beta": 1.15,
+  "size_premium": 0.005,
+  "specific_premium": 0.0,
+  "rd": 0.045,
+  "tax_rate": 0.15,
+  "terminal_growth": 0.025,
+  "exit_multiple": 9.0,
+  "fade_years": 5,
+  "capital_structure": {
+    "cash": 450.0,
+    "short_term_investments": 150.0,
+    "short_debt": 50.0,
+    "long_debt": 100.0,
+    "lease_liabilities": 20.0,
+    "associates_book": 30.0,
+    "non_operating_assets": 20.0,
+    "minority": 10.0
+  },
+  "da_pct_revenue": [0.04, 0.04, 0.038, 0.036, 0.035],
+  "capex_pct_revenue": [0.06, 0.055, 0.05, 0.045, 0.04],
+  "nwc_pct_revenue": [0.01, 0.01, 0.01, 0.01, 0.01],
+  "opex_s_and_m_pct": [0.28, 0.27, 0.26, 0.25, 0.24],
+  "opex_rd_pct": [0.09, 0.088, 0.085, 0.082, 0.08],
+  "opex_ga_pct": [0.025, 0.024, 0.023, 0.022, 0.02],
+  "segments": [
+    {
+      "name": "核心广告与电商",
+      "base_revenue": 1100.0,
+      "driver_type": "volume_price",
+      "volume": [100.0, 108.0, 116.0, 124.0, 132.0],
+      "price": [11.8, 12.1, 12.4, 12.7, 13.0],
+      "gross_margin": [0.56, 0.565, 0.57, 0.575, 0.58],
+      "rationale": "用户活跃度稳定，变现率温和提升",
+      "source_ids": ["S1", "S2"],
+      "deep_dive": {
+        "business_essence": "双边短视频流量池向商家效果广告与电商佣金变现，核心壁垒在于推荐算法与高粘性供给生态。",
+        "competitors": [{"name": "同行平台A", "positioning": "头部短视频电商", "edge": "流量规模领先"}],
+        "forward_judgments": ["外循环广告保持中个位数增长", "货架电商GMV占比持续提升"]
+      }
+    },
+    {
+      "name": "AI视频创作业务",
+      "base_revenue": 40.0,
+      "driver_type": "composite_streams",
+      "gross_margin": [0.35, 0.42, 0.48, 0.52, 0.55],
+      "substreams": [
+        {
+          "name": "C端订阅",
+          "driver_type": "user_funnel",
+          "mau": [2.0, 3.0, 4.2, 5.2, 6.0],
+          "pay_rate": [0.05, 0.055, 0.06, 0.065, 0.07],
+          "arppu": [200.0, 210.0, 220.0, 225.0, 230.0],
+          "periods_per_year": 1,
+          "scale_factor": 1.0,
+          "divisor": 100.0,
+          "gross_margin": [0.40, 0.46, 0.52, 0.56, 0.58],
+          "source_ids": ["S3"]
+        },
+        {
+          "name": "B端API",
+          "driver_type": "volume_price",
+          "volume": [10.0, 20.0, 32.0, 44.0, 55.0],
+          "price": [2.0, 1.9, 1.8, 1.75, 1.7],
+          "gross_margin": [0.30, 0.38, 0.44, 0.48, 0.52],
+          "source_ids": ["S4"]
+        }
+      ],
+      "rationale": "C端订阅与B端API双轮驱动，推理成本随模型迭代下降",
+      "source_ids": ["S3", "S4"],
+      "deep_dive": {
+        "business_essence": "生成式视频大模型以SaaS订阅和API调用计量双收费，单位毛利取决于GPU推理效率与续费率。",
+        "competitors": [{"name": "海外模型B", "positioning": "闭源视频生成", "edge": "品牌知名度高"}],
+        "forward_judgments": ["企业API调用占比2年内超50%", "推理单价年降带动毛利率抬升"]
+      }
+    }
+  ],
+  "scenarios": [
+    {"name": "悲观情景", "weight": 0.25, "overrides": {"wacc_override": 0.115, "exit_multiple": 7.0}},
+    {"name": "基准情景", "weight": 0.50, "overrides": {}},
+    {"name": "乐观情景", "weight": 0.25, "overrides": {"wacc_override": 0.088, "exit_multiple": 11.0}}
+  ],
+  "consensus": {
+    "source": "模拟一致预期",
+    "as_of": "2026-12-20",
+    "years": [
+      {"year": 2026, "revenue": 1220.0, "attributable_net_income": 180.0, "sbc_addback": 22.0, "consensus_basis": "Non-IFRS", "note": "含SBC调整同口径对照"},
+      {"year": 2027, "revenue": 1360.0, "attributable_net_income": 205.0, "sbc_addback": 24.0, "consensus_basis": "Non-IFRS", "note": "含SBC调整同口径对照"}
+    ],
+    "broker_forecasts": [
+      {"broker": "券商甲", "date": "2026-12-10", "rating": "买入", "target_price": 45.0, "thesis": "核心稳健"},
+      {"broker": "券商乙", "date": "2026-12-12", "rating": "增持", "target_price": 50.0, "thesis": "AI放量"},
+      {"broker": "券商丙", "date": "2026-12-15", "rating": "买入", "target_price": 55.0, "thesis": "利润率改善"}
+    ]
+  },
+  "historical": {
+    "years": [2023, 2024, 2025],
+    "revenue": [950.0, 1050.0, 1140.0],
+    "net_income": [60.0, 115.0, 140.0],
+    "non_gaap_net_income": [85.0, 140.0, 165.0],
+    "ocf": [150.0, 210.0, 235.0],
+    "capex": [65.0, 75.0, 80.0]
+  },
+  "governance_scorecard": {
+    "items": [
+      {"id": "G1", "name": "增量资本回报", "score": 2},
+      {"id": "G2", "name": "股东回报兑现", "score": 1},
+      {"id": "G3", "name": "SBC稀释纪律", "score": 1},
+      {"id": "G4", "name": "并购与商誉", "score": 2},
+      {"id": "G5", "name": "关联交易", "score": 1},
+      {"id": "G6", "name": "会计审计", "score": 2},
+      {"id": "G7", "name": "内部人增减持", "score": 1},
+      {"id": "G8", "name": "指引兑现度", "score": 0}
+    ]
+  },
+  "rating_evidence": {
+    "rating_ticker": "09991.HK",
+    "max_single_segment_share": 0.96,
+    "dual_axis_split": false,
+    "track": {"G1_industry_cagr": 0.18, "G2_cyclical_uptrend": false, "G3_growth_delta_pct": 1.0, "G4_low_penetration_accelerating": true},
+    "company": {"C1_leader": false, "C2_approaching_leader": true, "C3_rev_growth": 0.12, "C3_roe": 0.16, "C4_ni_yoy": 0.15},
+    "size": {"tam_tier_score": 5, "float_mcap_cny_b": 110.0, "adv20_cny_b": 1.2, "size_aggregation": "mean_floor"}
+  },
+  "trading_comps": {
+    "basis": "ev_ebit_ntm",
+    "peers": [
+      {"name": "同业1", "code": "P1", "tier": "Core", "ev_ebit_ntm": 8.0, "pe_ntm": 11.0, "eps_cagr_2y": 0.10, "source_ids": ["S5"]},
+      {"name": "同业2", "code": "P2", "tier": "Core", "ev_ebit_ntm": 10.0, "pe_ntm": 13.0, "eps_cagr_2y": 0.12, "source_ids": ["S5"]},
+      {"name": "同业3", "code": "P3", "tier": "Core", "ev_ebit_ntm": 12.0, "pe_ntm": 15.0, "eps_cagr_2y": 0.15, "source_ids": ["S5"]},
+      {"name": "同业4", "code": "P4", "tier": "Peer", "ev_ebit_ntm": 14.0, "pe_ntm": 18.0, "eps_cagr_2y": 0.18, "source_ids": ["S5"]},
+      {"name": "同业5", "code": "P5", "tier": "Peer", "ev_ebit_ntm": 16.0, "pe_ntm": 20.0, "eps_cagr_2y": 0.20, "source_ids": ["S5"]}
+    ]
+  },
+  "variant_perception": {
+    "market_implied_summary": "当前股价隐含市场过度折价核心广告增速与AI推理商业化能力，假设盈利能力明显回落。",
+    "key_disagreements": [
+      {
+        "assumption": "AI视频业务毛利率与API渗透率",
+        "why_market_wrong": "市场将AI视为纯CapEx负担，忽略了单位算力成本快速下降带来的正向贡献。",
+        "falsifier": "连续两季AI业务营收环比停滞或毛利率低于30%",
+        "catalyst_date": "2027-03-25",
+        "source_ids": ["S3"]
+      }
+    ]
+  },
+  "sources": [
+    {"id": "S1", "title": "2025年报", "category": "公告/财报", "url": "https://example.com/s1"},
+    {"id": "S2", "title": "2026中报", "category": "公告/财报", "url": "https://example.com/s2"},
+    {"id": "S3", "title": "AI视频行业白皮书", "category": "行业数据", "url": "https://example.com/s3"},
+    {"id": "S4", "title": "云计算推理成本报告", "category": "行业数据", "url": "https://example.com/s4"},
+    {"id": "S5", "title": "同业平台对比研报", "category": "竞品/同业", "url": "https://example.com/s5"},
+    {"id": "S6", "title": "券商甲首次覆盖", "category": "机构研报", "url": "https://example.com/s6"},
+    {"id": "S7", "title": "券商乙季报点评", "category": "机构研报", "url": "https://example.com/s7"},
+    {"id": "S8", "title": "券商丙AI专题", "category": "机构研报", "url": "https://example.com/s8"},
+    {"id": "S9", "title": "业绩电话会纪要", "category": "纪要/访谈", "url": "https://example.com/s9"},
+    {"id": "S10", "title": "电商行业协会月报", "category": "行业数据", "url": "https://example.com/s10"},
+    {"id": "S11", "title": "竞品A年报", "category": "竞品/同业", "url": "https://example.com/s11"},
+    {"id": "S12", "title": "竞品B定价页", "category": "竞品/同业", "url": "https://example.com/s12"},
+    {"id": "S13", "title": "监管统计公告", "category": "公告/财报", "url": "https://example.com/s13"},
+    {"id": "S14", "title": "海外同业电话会", "category": "纪要/访谈", "url": "https://example.com/s14"},
+    {"id": "S15", "title": "行业广告投放调研", "category": "行业数据", "url": "https://example.com/s15"}
+  ]
+}

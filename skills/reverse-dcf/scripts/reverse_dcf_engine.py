@@ -555,6 +555,8 @@ def compute_wacc_and_bridge(inp: Dict[str, Any]) -> Dict[str, Any]:
     long_debt = float(cs.get("long_debt", 0.0))
     bonds = float(cs.get("bonds_payable", 0.0))
     leases = float(cs.get("lease_liabilities", 0.0))
+    hedged_op_sd = max(0.0, float(cs.get("hedged_operating_short_debt", 0.0)))
+    hedged_op_sd_note = str(cs.get("hedged_operating_short_debt_note") or "经营性对冲短债").strip()
     associates = float(cs.get("associates_book", 0.0))
     minority = float(cs.get("minority", 0.0))
 
@@ -618,6 +620,8 @@ def compute_wacc_and_bridge(inp: Dict[str, Any]) -> Dict[str, Any]:
         "long_debt": long_debt,
         "bonds_payable": bonds,
         "lease_liabilities": leases,
+        "hedged_operating_short_debt": hedged_op_sd,
+        "hedged_operating_short_debt_note": hedged_op_sd_note,
         "total_debt": total_debt,
         "associates": associates,
         "minority": minority,
@@ -697,34 +701,47 @@ def compute_asset_floor_and_cashflow(inp: Dict[str, Any], bridge: Dict[str, Any]
     checks: List[Dict[str, Any]] = []
     risk_points = 0  # 0-1 低风险, 2-3 中等关注, >=4 高风险
 
-    # 1. 现金短债比
-    sd = bridge["short_debt"]
+    # 1. 现金短债比（支持可选剔除黄金租赁等经营性对冲短债，同时保留全口径披露）
+    raw_sd = float(bridge["short_debt"])
+    raw_hedged = max(0.0, float(bridge.get("hedged_operating_short_debt", 0.0)))
+    hedged_note = str(bridge.get("hedged_operating_short_debt_note") or "经营性对冲短债")
+    hedged_exceeds = raw_hedged > raw_sd + 1e-6
+    hedged_op_sd = min(raw_hedged, raw_sd) if raw_hedged > 0 else 0.0
+    sd = max(0.0, raw_sd - hedged_op_sd) if hedged_op_sd > 0 else raw_sd
     cash = float(bridge.get("total_cash_and_st", bridge["cash"]))
+    cash_to_sd_raw = (cash / raw_sd) if raw_sd > 1e-6 else None
+    hedged_disclosure = ""
+    if hedged_op_sd > 0 and raw_sd > 1e-6:
+        hedged_disclosure = f"（已剔除{hedged_note} {hedged_op_sd:,.1f}，不改总负债/EV；含该项全口径为 {cash_to_sd_raw:.2f}x）"
+        if hedged_exceeds:
+            hedged_disclosure += f" [注意：输入值 {raw_hedged:,.1f} 超出短期有息债 {raw_sd:,.1f}，已按上限截断]"
     if sd <= 1e-6:
         cash_to_sd = None
-        c1_status, c1_level = "无短期有息负债", "ok"
+        c1_status, c1_level = ("剔除对冲短债后无短债" if hedged_op_sd > 0 else "无短期有息负债"), "ok"
         c1_val = "无短债"
-        c1_note = f"非受限现金及短投 {cash:,.1f}，几乎无短期到期刚兑压力。"
+        c1_note = f"非受限现金及短投 {cash:,.1f}，几乎无短期到期刚兑压力。{hedged_disclosure}"
     else:
         cash_to_sd = cash / sd
         c1_val = f"{cash_to_sd:.2f}x"
         if cash_to_sd >= 2.0:
             c1_status, c1_level = "充裕安全", "ok"
-            c1_note = f"现金 {cash:,.1f} 足以覆盖短期有息负债 {sd:,.1f} 的 {cash_to_sd:.1f} 倍。"
+            c1_note = f"现金 {cash:,.1f} 足以覆盖短期有息负债 {sd:,.1f} 的 {cash_to_sd:.1f} 倍。{hedged_disclosure}"
         elif cash_to_sd >= 1.0:
             c1_status, c1_level = "基本覆盖", "warn"
             risk_points += 1
-            c1_note = f"现金勉强覆盖短期有息负债（{cash_to_sd:.2f}x），需关注再融资与账期波动。"
+            c1_note = f"现金勉强覆盖短期有息负债（{cash_to_sd:.2f}x），需关注再融资与账期波动。{hedged_disclosure}"
         else:
             c1_status, c1_level = "短债警戒红线", "danger"
             risk_points += 3
-            c1_note = f"非受限现金不足以覆盖短期有息负债（<1.0x），存在刚性兑付压力！"
+            c1_note = f"非受限现金不足以覆盖短期有息负债（<1.0x），存在刚性兑付压力！{hedged_disclosure}"
     checks.append({
         "metric": "① 现金短债比（防刚兑违约）",
         "value": c1_val,
         "status": c1_status,
         "level": c1_level,
         "detail": c1_note,
+        "cash_to_short_debt_raw": round(cash_to_sd_raw, 2) if cash_to_sd_raw is not None else None,
+        "hedged_operating_short_debt": round(hedged_op_sd, 2),
     })
 
     # 2. 净现金 / 总市值 与受限资金核查

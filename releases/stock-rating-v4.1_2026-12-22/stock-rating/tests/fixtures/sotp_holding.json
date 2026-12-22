@@ -1,0 +1,83 @@
+{
+  "schema_version": "4.0",
+  "code": "09993.HK",
+  "name": "示例控股集团",
+  "archetype": "sotp_rnav",
+  "valuation_method": "sotp",
+  "currency": "CNY",
+  "price_currency": "HKD",
+  "unit": "亿元",
+  "fx_rate": 0.92,
+  "base_year": 2025,
+  "price_date": "2026-12-21",
+  "current_price": 25.0,
+  "shares": 10.0,
+  "capital_structure": {"cash": 60.0, "short_debt": 20.0, "long_debt": 30.0, "minority": 5.0},
+  "sotp_model": {
+    "holding_discount": 0.20,
+    "stress_holding_discount": 0.35,
+    "hq_annual_cost": 1.5,
+    "hq_cap_multiple": 8.0,
+    "parts": [
+      {
+        "name": "核心制造子公司",
+        "method": "ev_ebitda",
+        "value_basis": "enterprise",
+        "metric_value": 40.0,
+        "multiple": 8.0,
+        "part_net_debt": 20.0,
+        "equity_stake": 0.8,
+        "rationale": "EV口径扣分部债后按80%持股计算归母价值",
+        "source_ids": ["S1"],
+        "deep_dive": {
+          "business_essence": "高端精密制造分部具备强现金流与全球客户认证壁垒。",
+          "competitors": [{"name": "同行集团A", "positioning": "精密制造", "edge": "自动化率高"}],
+          "forward_judgments": ["海外工厂稼动率爬坡", "利润率稳中有升"]
+        }
+      },
+      {
+        "name": "上市金融持仓",
+        "method": "market_value",
+        "value_basis": "equity",
+        "metric_value": 150.0,
+        "multiple": 1.0,
+        "equity_stake": 0.5,
+        "is_listed": true,
+        "rationale": "100%股权市值口径不扣债，按50%权益折算",
+        "source_ids": ["S2"]
+      },
+      {
+        "name": "联营股权资产",
+        "method": "pe",
+        "value_basis": "attributable_equity",
+        "metric_value": 8.0,
+        "multiple": 10.0,
+        "rationale": "归母权益直算口径不重复扣债不重复乘股比",
+        "source_ids": ["S3"]
+      }
+    ]
+  },
+  "scenarios": [
+    {"name": "悲观情景", "weight": 0.25, "overrides": {"holding_discount": 0.35}},
+    {"name": "基准情景", "weight": 0.50, "overrides": {}},
+    {"name": "乐观情景", "weight": 0.25, "overrides": {"holding_discount": 0.10}}
+  ],
+  "variant_perception": {
+    "market_implied_summary": "市场给予控股公司较深折价，未充分计入分部资产重估与回购注销潜力。",
+    "key_disagreements": [
+      {
+        "assumption": "控股折价收敛空间",
+        "why_market_wrong": "子公司分拆及分红提升将推动折价中枢下移。",
+        "falsifier": "连续两年未见资产处置或回购动作",
+        "catalyst_date": "2027-03-30",
+        "source_ids": ["S1"]
+      }
+    ]
+  },
+  "sources": [
+    {"id": "S1", "title": "集团2025年报", "category": "公告/财报", "url": "https://example.com/h1"},
+    {"id": "S2", "title": "上市公司市值公告", "category": "行业数据", "url": "https://example.com/h2"},
+    {"id": "S3", "title": "联营同业对标", "category": "竞品/同业", "url": "https://example.com/h3"},
+    {"id": "S4", "title": "控股集团深度报告", "category": "机构研报", "url": "https://example.com/h4"}
+  ]
+}

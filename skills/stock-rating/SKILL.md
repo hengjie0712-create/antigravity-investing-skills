@@ -15,7 +15,7 @@ description: >-
   and datasheet gate (no Word DOCX report, no position sizing).
 ---
 
-# 三维股票评级 · 一键公司研究工作流 (`stock-rating` v4.0)
+# 三维股票评级 · 一键公司研究工作流 (`stock-rating` v4.1)
 
 面向 A/H/美全行业上市公司的标准化深度投研闭环：**三通道深度取数 → Phase 1.5 商业本质前置审视 → 8 大原型 × 4 大引擎统一 `v4.0` 门禁（L0 R1–R8 + 坐标级 L1–L6/L6b/L6c 审计）→ Phase 2.5 独立反方审查（Red Team）→ 客观化三维股票评级（`rating_evidence` + `governance_scorecard` + `--kline` 动量与自适应红线 + 全局台账）→ 轻量化五件套（`.xlsx` + 增强版 `.html` + 3 份 MD 底稿，无 Word `.docx`）**。
 
@@ -113,7 +113,7 @@ description: >-
 在估值审计通过、正式定级前，调用本机 `agenthub_review`（`review_type="analysis"`, `count=1~2`, 只读模式，默认 `zcode`/`workbuddy`）审阅 `model.json` 与 `dcf_result.json`，扮演空方寻找高估 30%+ 路径及 18 个月后判断失败的 Top-3 原因。将结果落盘 `<公司名>/_data/red_team.md`，逐条标注：`[已反驳 + 证据]` / `[已纳入 + 修改参数]` / `[接受为红线 + 同步至 key-driver.md]`。若临时跳过，后续评级与校验须显式传 `--skip-red-team`（置信度自动封顶 `medium`）。
 
 ### Phase 3：三维股票评级、动量与台账（纯评级，无仓位）
-按 [references/rating-framework.md](./references/rating-framework.md) 走完决策树（`v4.0` 默认锚定 `fair_value_anchor`，全局启用 `C 档 / ≤-20% / 下行≥35%且上行≤0 / major 否决 → D` 护栏，`bear_above_price` 与 `TV/EV>85%` 自动封顶 `medium`），必传 `--model` 与 `--dcf`（推荐同时传 `--kline` 与 `--ledger`）：
+按 [references/rating-framework.md](./references/rating-framework.md) 走完决策树（`v4.1` 默认锚定 `fair_value_anchor`，全局启用 `≤-20% / 下行≥35%且上行≤-10% / major 否决 → D` 护栏，解绑 `C 档` 强降 `D` 并允许 `C*M`，`K` 档下行上限按公司档位区分 `S/A ≤20% / B ≤15%`，数值/轴覆写 `--override-rationale` 与 D 护栏豁免 `--d-override-rationale` 已隔离，`bear_above_price` 与 `TV/EV>85%` 自动封顶 `medium`），必传 `--model` 与 `--dcf`（推荐同时传 `--kline` 与 `--ledger`）：
 ```bash
 .venv/bin/python3 .agents/skills/stock-rating/scripts/rating_engine.py \
   --model <公司名>/_data/model.json \
@@ -122,20 +122,21 @@ description: >-
   --company A --size 4 --strategy M --confidence medium \
   --resonance-dims valuation=1,sector=1,catalyst=0.5,momentum=1 \
   --catalyst-ok false \
-  --ledger 01_公司研究/_ratings_ledger.csv \
+  --ledger _ratings_ledger.csv \
   --json -o <公司名>/_data/rating_result.json
 ```
 
 ### Phase 4：生成轻量化核心交付物（`valuation_only` 模式跳过；不产出 `.docx`）
 严格遵循 [references/report-structure.md](./references/report-structure.md)（图优先 → 表其次 → 文殿后）：
 1. `<公司名>/评级快照_YYYY-MM-DD.md` 与 `<公司名>/key-driver.md`（与 `rating_result.json` 和 `model.json` 100% 同源）。
-2. `<公司名>/<公司名>_核心结论.html`（内置 `fair_value_anchor` 主锚标注、治理折价与衰减终值徽标、`同业 P25–P75` 浅色区间带，以及完整分部/管线深拆交互 Tab）：
+2. `<公司名>/<公司名>_核心结论.html`（内置 `fair_value_anchor` 主锚标注、治理折价与衰减终值徽标、足球场区间矩形图〔双色加粗端线 + 中枢菱形 + 独立「可比同行估值」行〕，以及完整分部/管线深拆交互 Tab）：
    ```bash
    .venv/bin/python3 .agents/skills/stock-rating/scripts/render_core_html.py \
      --model <公司名>/_data/model.json \
      --dcf <公司名>/_data/dcf_result.json \
      --rating <公司名>/_data/rating_result.json \
      --content <公司名>/_data/html_content.json \
+     --kline <公司名>/_data/kline.json \
      --reverse-dcf <公司名>/_data/reverse_dcf_brief.json \
      -o <公司名>/<公司名>_核心结论.html
    ```

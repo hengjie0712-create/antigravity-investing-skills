@@ -1,6 +1,6 @@
-# 全行业估值建模与七层验证金字塔 v4.0 (`dcf-audit-standard`)
+# 全行业估值建模与七层验证金字塔 v4.1 (`dcf-audit-standard`)
 
-> **v3.3 核心原则**：100% 向下兼容 v1/v2/v3.0/v3.1/v3.2 `model.json`（旧模型默认沿用 `R1–R6` 不回归）；新模型（`schema_version >= "3.3"` 或显式 `--strict-depth`）强制启用 **R7 研究深度硬门禁**，要求 **≥ 6/7 且 R1/R2/R6/R7 全过**；统一通过 **L0 硬门禁 + 坐标级 L1 (`--manifest`) + L2–L5 重算审计 + L6 防裁切审计 (`--strict-layout`)**。
+> **v4.1 核心原则**：100% 向下兼容 v1/v2/v3.x/v4.0 `model.json`（数据契约 `schema_version` 维持 `"4.0"`，旧模型默认沿用 `R1–R6` 不回归）；新模型（`schema_version >= "4.0"` 或显式 `--strict-rigor --strict-depth --strict-variant`）强制启用 **L0 R1–R8 硬门禁**，要求 **≥ 7/8 且 R1/R2/R6/R7/R8 全过**；统一通过 **L0 硬门禁 + 坐标级 L1 (`--manifest`) + L2–L5 重算审计 + L6/L6b/L6c 防裁切与紧凑度审计 (`--strict-layout`)**。
 
 ---
 
@@ -26,10 +26,10 @@
 *注*：v1 旧模型（既无 `industry_model` 又无 `store_rollforward`/`user_funnel`）不建前置表，保持 10-Sheet 零回归。
 
 ### 2. DCF 标准表清单（10~12 Sheet 自适应）
-1. `导读`：封面说明、颜色规范、核心估值速览、**L0 建模扎实度 6 项仪表面板**、双重上市对比与现价隐含预期摘要。
+1. `导读`：封面说明、颜色规范、核心估值速览、**L0 建模扎实度 8 项仪表面板**、双重上市对比与现价隐含预期摘要。
 2. **动态前置业务/行业表** *(按 5 类经营原型动态命名)*：口径裁定 + 行业需求/供给/价格指数或门店滚动/用户漏斗与递延全活公式 + 外部锚点残差校验。
 3. `Assumptions`：全模型唯一硬编码蓝色输入区（资本结构、CAPM/双重上市、分部驱动参数与逻辑/来源列、毛利/费用/D&A/CapEx/NWC、终值参数）。
-4. `Income Forecast`：全 9 种分部驱动活公式（含绿色跨表直连前置表）；Bottom-Up 模式推导 `分部营收 → 分部毛利 → ≥2 项不同费用 → EBIT → NOPAT → 财务费用/非经营/税/少数股东 → 归母净利润 / EPS / 隐含 PE`。
+4. `Income Forecast`：全 10 种分部驱动活公式（含绿色跨表直连前置表）；Bottom-Up 模式推导 `分部营收 → 分部毛利 → ≥2 项不同费用 → EBIT → NOPAT → 财务费用/非经营/税/少数股东 → 归母净利润 / EPS / 隐含 PE`。
 5. `UFCF`：自适应资产滚动法 D&A vs 收入比例法、余额法 NWC vs 增量法、过渡年 `base_is_transition` 与年中精确折现 `stub_fraction`。
 6. `WACC`：CAPM 股权成本 `re`、税后债务成本、单上市或 `dual_listing` 合并市值权重、完整净负债桥接。
 7. `DCF`：PGM（主估值）+ EM（交叉校验）双方法桥接、终值占比与稳态校验、方法分歧告警、**现价隐含预期**（Python 求解值明确标注 `[外部反推快照]`）。
@@ -39,9 +39,9 @@
 
 ---
 
-## 二、DCF 九种分部经营驱动模式选型表
+## 二、DCF 十种分部经营驱动模式选型表
 
-> 核心分部（占基期营收 **≥ 70%**）必须从以下 **8 种结构化驱动（1~8）**中选择，填写 `rationale`（≥ 10 字）与真实存在于 `sources[].id` 的 `source_ids` 外键；模式 9（`growth`）仅限尾部小分部（< 30%）或 v1 兼容。
+> 核心分部（占基期营收 **≥ 70%**）必须从以下 **9 种结构化驱动（1~9）**中选择，填写 `rationale`（≥ 10 字）与真实存在于 `sources[].id` 的 `source_ids` 外键；模式 10（`growth`）仅限尾部小分部（< 30%）或 v1 兼容。
 
 | # | `driver_type` | 核心公式（与 Excel 活公式 1:1 对拍） | 适用行业与场景 |
 |---|---|---|---|
@@ -103,9 +103,9 @@
 
 ---
 
-## 四、L0 硬门禁 + 坐标级 L1 + L2~L5 六层验证金字塔
+## 四、L0 硬门禁 + 坐标级 L1 + L2~L6/L6b/L6c 七层验证金字塔
 
-先用 `dcf_engine.py --strict-rigor` 过 **L0 硬门禁**（统一要求 **`R1`、`R2`、`R6` 全部必过且总分 ≥ 5/6**；**门禁判定在写文件之前执行，失败直接 `exit 2` 且绝不落盘 `-o` 文件**），再用 `build_dcf_xlsx.py --manifest` 生成工作簿与坐标清单，最后用 `audit_xlsx.py --recalc --sanitize --mirror <dcf_result> --manifest <manifest>` 过 **L1~L5 审计**：
+先用 `dcf_engine.py --strict-rigor --strict-depth --strict-variant` 过 **L0 硬门禁**（`v4.0+` 统一要求 **`R1/R2/R6/R7/R8` 全部必过且总分 ≥ 7/8**；旧模型按 `max_score` 分档兼容 `≥5/6` 或 `≥6/7`；**门禁判定在写文件之前执行，失败直接 `exit 2` 且绝不落盘 `-o` 文件**），再用 `build_dcf_xlsx.py --manifest` 生成工作簿与坐标清单，最后用 `audit_xlsx.py --recalc --sanitize --strict-rigor --strict-depth --strict-variant --strict-layout --mirror <dcf_result> --manifest <manifest>` 过 **L1~L6/L6b/L6c 审计**：
 
 ### 4.1 四大估值方法专属 L0 R1–R6 门禁细则（v3.1 反作弊加固）
 
@@ -142,7 +142,7 @@
 
 | 模块 | 新增 / 核心字段（100% 兼容 v1/v2） | 说明 |
 |---|---|---|
-| **顶层与过渡期** | `schema_version("3.6")`, `valuation_method`, `archetype`, `method_override_rationale`, `base_is_transition`, `stub_fraction`, `variant_perception` | `0 < stub_fraction ≤ 1.0` 启用年中精确折现；`variant_perception` 供 R8 校验 |
+| **顶层与过渡期** | `schema_version("4.0")`, `valuation_method`, `archetype`, `method_override_rationale`, `base_is_transition`, `stub_fraction`, `variant_perception` | `0 < stub_fraction ≤ 1.0` 启用年中精确折现；`variant_perception` 供 R8 校验 |
 | **DCF 驱动与校验** | `store_rollforward`: `opening_stores`/`new_openings[]`/`closures[]`/`closure_maturity`/`new_store_maturity`/`new_store_sales_ratio`/`base_store_sales`/`sssg[]`; `user_funnel`: `base_deferred_months_remaining`/`delta_deferred_revenue[]`; `nwc_mode_exempt_reason`; `terminal_roic` | 严格防负门店、防负递延、防 NWC 重扣 |
 | **金融 `financials_model`** | `sub_sector("bank\|insurer\|broker")`, `mode("bottom_up")`, `oci_changes[]`, `capital_injection_buyback[]`, `terminal_roe`, `terminal_g`, `exit_pb` | 输出 `implied_leverage[]`, `max_sustainable_g`, `exit_pb_premium_vs_warranted_pct`, `m2_is_identity_check` |
 | **创新药 `rnpv_model`** | `tail_years`, `unrestricted_cash`, `rd_pos_weighted(false)`, `rd_stage_probs[]`, `milestones[]`, `commercial_capex_pct`, `commercial_nwc_pct`, `accounting_ni[]` | 输出全周期 `risk_adjusted_cf`, `cash_runway_years`, `pre_launch_funding_gap`（无 `accounting_ni` 时 `NI/EPS=None`） |

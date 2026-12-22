@@ -98,13 +98,22 @@ SCORE_TO_SYMBOL: Dict[float, str] = {
 }
 
 K_DOWNSIDE_MAX_PCT = 15.0
+K_DOWNSIDE_MAX_BY_COMPANY: Dict[str, float] = {
+    "S": 20.0,
+    "A": 20.0,
+    "B": 15.0,
+    "C": 15.0,
+}
 K_UPSIDE_MIN_PCT = 50.0
+D_SEVERE_OVERVALUED_UPSIDE_PCT = -20.0
+D_ASYMMETRY_DOWNSIDE_PCT = 35.0
+D_ASYMMETRY_UPSIDE_MAX_PCT = -10.0
 CASH_RUNWAY_VETO_YEARS = 1.5
 RESONANCE_GATE_THRESHOLD = 3.0
 
 DEFAULT_INVALIDATION_TRIGGERS: List[str] = [
     "基准日后任一交易日单日涨跌幅超过 ±5%（须以新收盘价重新复核赔率与评级）",
-    "股价有效跌破内部模型悲观情景估值底线或核心技术支撑位",
+    "股价有效跌破内部模型悲观情景估值底线（触发左侧重评复核，非直接作废）",
     "发布重大公告：定增/配售/可转债融资、大额并购重组、业绩预告大幅修正、监管立案或审计机构变更",
 ]
 
@@ -190,8 +199,10 @@ def resolve_action_signal(
     upside_pct: Optional[float],
     catalyst_momentum_ok: bool = True,
 ) -> str:
-    if company == "C" or strategy == "D":
+    if strategy == "D":
         return "谨慎/回避"
+    if company == "C":
+        return "不入池/观察"
     if strategy == "K":
         if resonance_gate_passed and catalyst_momentum_ok and confidence != "low" and size >= 3:
             return "强烈看多/核心关注"
@@ -210,6 +221,7 @@ def build_alternative_ratings(
     resonance_gate_passed: bool,
     upside_pct: Optional[float],
     catalyst_momentum_ok: bool = True,
+    support_downside_pct: Optional[float] = None,
 ) -> List[Dict[str, str]]:
     candidates = [
         (company, size, "K"),
@@ -220,11 +232,26 @@ def build_alternative_ratings(
         (company, min(5, size + 1), strategy),
         (company, max(1, size - 1), strategy),
     ]
+    if company == "C":
+        safe_st = strategy if strategy != "K" else "M"
+        candidates.extend([("B", size, "M"), ("B", size, safe_st)])
     seen = {f"{company}{size}{strategy}"}
     out: List[Dict[str, str]] = []
     for c2, s2, st2 in candidates:
+        if c2 == "C" and st2 == "K":
+            continue
+        if st2 == "K":
+            k_cap = K_DOWNSIDE_MAX_BY_COMPANY.get(c2, K_DOWNSIDE_MAX_PCT)
+            if (
+                support_downside_pct is None
+                or support_downside_pct > k_cap + 1e-9
+                or upside_pct is None
+                or upside_pct < K_UPSIDE_MIN_PCT - 1e-9
+                or confidence == "low"
+            ):
+                st2 = "M"
         code2 = f"{c2}{s2}{st2}"
-        if code2 in seen or c2 == "C":
+        if code2 in seen:
             continue
         seen.add(code2)
         out.append(
@@ -243,27 +270,58 @@ def build_alternative_ratings(
 def compute_kline_metrics(kline_path: str) -> Dict[str, Any]:
     """从 kline.json 自动计算 MA20 / MA60 / 动量分 / σ_60d 与波动率自适应作废阈值。"""
     raw = json.loads(Path(kline_path).read_text(encoding="utf-8"))
-    closes: List[float] = []
-    dates: List[str] = []
+    pairs: List[Tuple[str, float]] = []
     if isinstance(raw, dict) and isinstance(raw.get("closes"), list):
-        raw_dates = raw.get("dates") or []
+        raw_dates = raw.get("dates")
+        if raw_dates is not None:
+            if not isinstance(raw_dates, list):
+                raise ValueError(f"kline.json 的 dates 必须为列表: {kline_path}")
+            if len(raw_dates) != len(raw["closes"]):
+                raise ValueError(
+                    f"kline.json dates 长度 ({len(raw_dates)}) 与 closes 长度 ({len(raw['closes'])}) 不一致: {kline_path}"
+                )
+        else:
+            raw_dates = []
         for idx, c in enumerate(raw["closes"]):
-            if c is not None:
-                closes.append(float(c))
-                dates.append(str(raw_dates[idx]) if idx < len(raw_dates) else "")
+            if c is None:
+                continue
+            try:
+                fc = float(c)
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(fc) or fc <= 0.0:
+                continue
+            pairs.append((str(raw_dates[idx]) if idx < len(raw_dates) else "", fc))
     elif isinstance(raw, list):
         for row in raw:
-            if isinstance(row, dict) and row.get("close") is not None:
-                closes.append(float(row["close"]))
-                dates.append(str(row.get("date") or ""))
-    if not closes:
-        raise ValueError(f"kline.json 未包含有效收盘价序列: {kline_path}")
+            if not isinstance(row, dict) or row.get("close") is None:
+                continue
+            try:
+                fc = float(row["close"])
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(fc) or fc <= 0.0:
+                continue
+            pairs.append((str(row.get("date") or ""), fc))
+    if not pairs:
+        raise ValueError(f"kline.json 未包含有效正有限收盘价序列: {kline_path}")
+
+    # 若全部带日期且存在乱序/倒序，按日期升序排列并去重（保留最后一条）
+    if all(bool(d) for d, _ in pairs):
+        dedup: Dict[str, float] = {}
+        for d, fc in pairs:
+            dedup[d] = fc
+        pairs = sorted(dedup.items(), key=lambda item: item[0])
+
+    dates = [d for d, _ in pairs]
+    closes = [fc for _, fc in pairs]
 
     last_px = closes[-1]
-    ma20 = sum(closes[-20:]) / min(len(closes), 20)
+    has_ma20 = len(closes) >= 20
+    ma20: Optional[float] = (sum(closes[-20:]) / 20.0) if has_ma20 else None
     has_ma60 = len(closes) >= 60
     ma60: Optional[float] = (sum(closes[-60:]) / 60.0) if has_ma60 else None
-    if has_ma60 and ma60 is not None:
+    if has_ma20 and has_ma60 and ma20 is not None and ma60 is not None:
         if last_px > ma20 and ma20 > ma60:
             momentum_score = 1.0
             momentum_state = "多头共振 (Close > MA20 > MA60)"
@@ -287,6 +345,8 @@ def compute_kline_metrics(kline_path: str) -> Dict[str, Any]:
         mean_r = sum(log_rets) / len(log_rets)
         var_r = sum((r - mean_r) ** 2 for r in log_rets) / (len(log_rets) - 1)
         sigma_60d = math.sqrt(max(0.0, var_r))
+        if not math.isfinite(sigma_60d):
+            sigma_60d = 0.02
     else:
         sigma_60d = 0.02
 
@@ -295,7 +355,8 @@ def compute_kline_metrics(kline_path: str) -> Dict[str, Any]:
     return {
         "last_date": dates[-1] if dates else "",
         "last_close": round(last_px, 4),
-        "ma20": round(ma20, 4),
+        "sample_days": len(closes),
+        "ma20": round(ma20, 4) if ma20 is not None else None,
         "ma60": round(ma60, 4) if ma60 is not None else None,
         "momentum_score": momentum_score,
         "momentum_state": momentum_state,
@@ -387,18 +448,20 @@ def derive_rating_from_evidence(
 
     # 2. 赛道轴 G1–G4
     tr = ev.get("track") or {}
-    g1 = tr.get("G1_industry_cagr") is not None and float(tr["G1_industry_cagr"]) >= 0.15
+    g1 = tr.get("G1_industry_cagr") is not None and float(tr["G1_industry_cagr"]) >= 0.10
     g2 = bool(tr.get("G2_cyclical_uptrend", False))
-    g3 = tr.get("G3_growth_delta_pct") is not None and float(tr["G3_growth_delta_pct"]) > 0.0
+    g3 = tr.get("G3_growth_delta_pct") is not None and float(tr["G3_growth_delta_pct"]) > -2.0
     g4 = bool(tr.get("G4_low_penetration_accelerating", False))
-    good_track = (g1 or g2 or g3 or g4) and track_driver_eligible
+    good_track = ((g1 and g3) or g2 or g4) and track_driver_eligible
 
-    # 3. 公司轴 C1–C4（含强周期 G2+C3 反顺周期追高适配）
+    # 3. 公司轴 C1–C4（含分散消费细分龙一适配 + 强周期 G2+C3 反顺周期追高适配）
     co = ev.get("company") or {}
-    c1 = bool(co.get("C1_leader", False))
+    c1 = bool(co.get("C1_leader", False)) or bool(co.get("C1_niche_leader_share_gaining", False))
     c2 = bool(co.get("C2_approaching_leader", False))
-    c3_growth = co.get("C3_rev_growth") is not None and float(co["C3_rev_growth"]) >= 0.10
-    c3_roe = co.get("C3_roe") is not None and float(co["C3_roe"]) >= 0.12
+    rev_g = float(co["C3_rev_growth"]) if co.get("C3_rev_growth") is not None else None
+    roe_v = float(co["C3_roe"]) if co.get("C3_roe") is not None else None
+    c3_growth_and_roe = (rev_g is not None and rev_g >= 0.10) and (roe_v is not None and roe_v >= 0.10)
+    c3_mature_roe = roe_v is not None and roe_v >= 0.12
     is_cyclical = arch in ("supply_demand", "resource_mining") or (g2 and not g1 and not g4)
     cyclical_capped = False
     if is_cyclical:
@@ -414,8 +477,10 @@ def derive_rating_from_evidence(
             cyclical_capped = True
             notes.append("强周期缺少 mid_cycle_roe 或 cost_curve_quartile，公司轴保守封顶 A")
     else:
-        c3 = c3_growth or c3_roe
-    c4 = co.get("C4_ni_yoy") is not None and float(co["C4_ni_yoy"]) > 0.0
+        c3 = c3_growth_and_roe or c3_mature_roe
+    c4 = (co.get("C4_ni_yoy") is not None and float(co["C4_ni_yoy"]) >= 0.15) or bool(
+        co.get("C4_margin_improving", False)
+    )
     good_company = (c1 or c2) and (c3 or c4)
 
     if good_track and good_company:
@@ -578,6 +643,7 @@ def evaluate_rating(
     secondary_listing_check: Optional[Dict[str, Any]] = None,
     skip_red_team: bool = False,
     override_rationale: str = "",
+    d_override_rationale: Optional[str] = None,
 ) -> Dict[str, Any]:
     company_norm = company.strip().upper()
     requested_strategy = strategy.strip().upper()
@@ -684,8 +750,9 @@ def evaluate_rating(
     veto_list = [v.strip() for v in (veto or []) if v and v.strip()]
     veto_reasons: List[str] = []
 
+    k_downside_max = K_DOWNSIDE_MAX_BY_COMPANY.get(company_norm, K_DOWNSIDE_MAX_PCT)
     downside_ok: Optional[bool] = (
-        (support_downside_pct <= K_DOWNSIDE_MAX_PCT + 1e-9)
+        (support_downside_pct <= k_downside_max + 1e-9)
         if support_downside_pct is not None
         else None
     )
@@ -720,10 +787,12 @@ def evaluate_rating(
         if company_norm == "C":
             k_fail_reasons.append("公司评级为 C（不入池），禁止授予进攻型策略 K")
         if support_downside_pct is None:
-            k_fail_reasons.append(f"未提供 --support-downside-pct（K 档必须验证潜在下行 ≤ {K_DOWNSIDE_MAX_PCT:g}%）")
+            k_fail_reasons.append(
+                f"未提供 --support-downside-pct（K 档必须验证潜在下行 ≤ {k_downside_max:g}%，{company_norm} 档上限）"
+            )
         elif not downside_ok:
             k_fail_reasons.append(
-                f"K 档要素①下行保护不满足：潜在下行 {support_downside_pct:.2f}% > {K_DOWNSIDE_MAX_PCT:g}% 上限"
+                f"K 档要素①下行保护不满足：潜在下行 {support_downside_pct:.2f}% > {k_downside_max:g}% 上限（{company_norm} 档）"
             )
         if upside_pct is None:
             k_fail_reasons.append(f"未提供 --upside-pct（K 档必须验证相对内部模型中枢潜在上行 ≥ {K_UPSIDE_MIN_PCT:g}%）")
@@ -759,43 +828,43 @@ def evaluate_rating(
         and len(hard_veto_reasons) == 0
     )
 
-    # P0 全局 M → D 强制降档护栏（移出 if requested_strategy == "K" 分支）
+    # v4.0.2 / v4.1 全局 M → D 强制降档护栏（解绑 C 档，并隔离数值/轴覆写理由与 D 护栏豁免理由）
     effective_strategy = requested_strategy
     ov_rat_clean = str(override_rationale or "").strip()
-    severe_overvalued = upside_pct is not None and upside_pct <= -20.0
+    d_ov_is_legacy = False
+    if d_override_rationale is not None:
+        d_ov_clean = str(d_override_rationale).strip()
+    elif not overrides:
+        d_ov_clean = ov_rat_clean
+        d_ov_is_legacy = bool(ov_rat_clean)
+    else:
+        d_ov_clean = ""
+    severe_overvalued = upside_pct is not None and upside_pct <= D_SEVERE_OVERVALUED_UPSIDE_PCT + 1e-9
     severe_asymmetry = (
         support_downside_pct is not None
-        and support_downside_pct >= 35.0
+        and support_downside_pct >= D_ASYMMETRY_DOWNSIDE_PCT - 1e-9
         and upside_pct is not None
-        and upside_pct <= 0.0
+        and upside_pct <= D_ASYMMETRY_UPSIDE_MAX_PCT + 1e-9
     )
     major_veto = (veto_severity == "major" and len(veto_list) > 0)
 
-    if company_norm == "C":
-        if requested_strategy != "D":
-            effective_strategy = "D"
-            veto_reasons.extend(k_fail_reasons)
-            veto_reasons.extend(hard_veto_reasons)
-            veto_reasons.append(f"公司评级为 C（不入池），策略评级已由申请值 {requested_strategy} 强制降档为 D")
-        else:
-            veto_reasons.extend(hard_veto_reasons)
-    elif major_veto and requested_strategy != "D":
+    if major_veto and requested_strategy != "D":
         effective_strategy = "D"
         veto_reasons.extend(hard_veto_reasons)
         veto_reasons.append(f"触发重大一票否决（veto_severity=major），策略评级已由 {requested_strategy} 强制降档为 D")
-    elif severe_overvalued and requested_strategy != "D" and len(ov_rat_clean) < 6:
+    elif severe_overvalued and requested_strategy != "D" and len(d_ov_clean) < 6:
         effective_strategy = "D"
         veto_reasons.extend(k_fail_reasons)
         veto_reasons.extend(hard_veto_reasons)
         veto_reasons.append(
-            f"相对估值锚严重高估（上行 {upside_pct:.2f}% ≤ -20%），策略评级已由 {requested_strategy} 强制降档为 D"
+            f"相对估值锚严重高估（上行 {upside_pct:.2f}% ≤ {D_SEVERE_OVERVALUED_UPSIDE_PCT:g}%），策略评级已由 {requested_strategy} 强制降档为 D"
         )
-    elif severe_asymmetry and requested_strategy != "D":
+    elif severe_asymmetry and requested_strategy != "D" and len(d_ov_clean) < 6:
         effective_strategy = "D"
         veto_reasons.extend(k_fail_reasons)
         veto_reasons.extend(hard_veto_reasons)
         veto_reasons.append(
-            f"盈亏比严重失衡（潜在下行 {support_downside_pct:.2f}% ≥ 35% 且上行 ≤ 0%），策略评级已由 {requested_strategy} 强制降档为 D"
+            f"盈亏比严重失衡（潜在下行 {support_downside_pct:.2f}% ≥ {D_ASYMMETRY_DOWNSIDE_PCT:g}% 且上行 {upside_pct:.2f}% ≤ {D_ASYMMETRY_UPSIDE_MAX_PCT:g}%），策略评级已由 {requested_strategy} 强制降档为 D"
         )
     elif requested_strategy == "K" and not k_all_passed:
         veto_reasons.extend(k_fail_reasons)
@@ -804,6 +873,17 @@ def evaluate_rating(
         veto_reasons.append("策略评级已由申请值 K 自动降档为 M")
     else:
         veto_reasons.extend(hard_veto_reasons)
+
+    if (not major_veto) and requested_strategy != "D" and len(d_ov_clean) >= 6:
+        legacy_tag = "[legacy-override-rationale] " if d_ov_is_legacy else ""
+        if severe_overvalued:
+            warnings.append(
+                f"{legacy_tag}已豁免严重高估（上行 {upside_pct:.2f}% ≤ {D_SEVERE_OVERVALUED_UPSIDE_PCT:g}%）强制降 D 护栏，理由：{d_ov_clean}"
+            )
+        elif severe_asymmetry:
+            warnings.append(
+                f"{legacy_tag}已豁免盈亏比失衡（下行 {support_downside_pct:.2f}% ≥ {D_ASYMMETRY_DOWNSIDE_PCT:g}% 且上行 {upside_pct:.2f}% ≤ {D_ASYMMETRY_UPSIDE_MAX_PCT:g}%）强制降 D 护栏，理由：{d_ov_clean}"
+            )
 
     strategy_downgraded = effective_strategy != requested_strategy
 
@@ -927,11 +1007,7 @@ def evaluate_rating(
                 "发布重大公告：定增/配售/可转债融资、大额并购重组、业绩预告大幅修正、监管立案或审计机构变更",
             ]
         else:
-            clean_triggers = [
-                "基准日后任一交易日单日涨跌幅超过 ±5%（须以新收盘价重新复核赔率与评级）",
-                "股价有效跌破内部模型悲观情景估值底线（触发左侧重评复核，非直接作废）",
-                "发布重大公告：定增/配售/可转债融资、大额并购重组、业绩预告大幅修正、监管立案或审计机构变更",
-            ]
+            clean_triggers = list(DEFAULT_INVALIDATION_TRIGGERS)
 
     alternatives = build_alternative_ratings(
         company=company_norm,
@@ -941,6 +1017,7 @@ def evaluate_rating(
         resonance_gate_passed=resonance_gate_passed,
         upside_pct=upside_pct,
         catalyst_momentum_ok=catalyst_momentum_ok,
+        support_downside_pct=support_downside_pct,
     )
 
     result: Dict[str, Any] = {
@@ -979,7 +1056,7 @@ def evaluate_rating(
             "passed": k_all_passed,
             "support_downside_pct": support_downside_pct,
             "downside_ok": downside_ok,
-            "downside_threshold_pct": K_DOWNSIDE_MAX_PCT,
+            "downside_threshold_pct": k_downside_max,
             "upside_pct": upside_pct,
             "upside_ok": upside_ok,
             "upside_threshold_pct": K_UPSIDE_MIN_PCT,
@@ -1229,7 +1306,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--override-rationale",
         default=None,
-        help="当已提供 --dcf 且手动覆写 --upside-pct 或 --support-downside-pct（偏差>0.5pct）时必填（≥6 字理由）",
+        help="当已提供 --dcf 且手动覆写 --upside-pct / --support-downside-pct / --company / --size 时必填（≥6 字理由）",
+    )
+    parser.add_argument(
+        "--d-override-rationale",
+        dest="d_override_rationale",
+        default=None,
+        help="显式豁免 severe_overvalued / severe_asymmetry 强降 D 护栏时的专用理由（≥6 字，与数值/轴覆写隔离）",
     )
     parser.add_argument("--code", default=None, help="可选：标的代码（如 02400.HK）")
     parser.add_argument("--name", default=None, help="可选：标的名称")
@@ -1367,6 +1450,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             secondary_listing_check=defaults.get("secondary_listing_check"),
             skip_red_team=bool(args.skip_red_team),
             override_rationale=ov_rat,
+            d_override_rationale=args.d_override_rationale,
         )
         if args.ledger:
             upsert_ratings_ledger(args.ledger, res, defaults.get("_dcf_obj"))

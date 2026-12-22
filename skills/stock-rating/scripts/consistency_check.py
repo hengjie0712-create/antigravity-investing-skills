@@ -73,13 +73,13 @@ LABELED_VALMID_RE = re.compile(
     r"(?:\s*[（(][^）)\n]{1,18}[）)])?"
     r"(?:\s*(?:[：:=|]|为|是)\s*|\s+)"
     r"(?:\*\*|<b>|<strong>|\s)*"
-    r"(?<![\-−+])(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?(?!\s*[%％])"
+    r"(?<![\-−+])(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?(?![\d.,])(?!\s*[%％])"
 )
 
 LABELED_PRICE_RE = re.compile(
     r"(?:行情基准收盘价|基准收盘价|当前股价|最新收盘价|收盘价|现价)"
-    r"(?:\s*[（(][^）)\n]{1,12}[）)])?"
-    r"[^\n\r0-9]{0,14}?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?"
+    r"(?:\s*[（(][^）)\n]{1,40}[）)])?"
+    r"[^\n\r0-9]{0,14}?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?(?![\d年EeMm倍])(?!\.\d)"
 )
 
 LABELED_DATE_RE = re.compile(
@@ -392,7 +392,7 @@ def check_red_team_gate(path: Optional[Path], skip_red_team: bool, rating: Dict[
 
 
 def check_directory_hygiene(company_dir: Path) -> List[str]:
-    """v4.0 目录卫生门禁：拦截公司根目录残留过程文件或垃圾文件。"""
+    """v4.1 目录卫生门禁：拦截公司根目录及 _data/ 残留过程文件或垃圾文件。"""
     errs: List[str] = []
     if not company_dir.is_dir():
         return errs
@@ -402,6 +402,17 @@ def check_directory_hygiene(company_dir: Path) -> List[str]:
             errs.append(f"[hygiene] 公司目录顶层存在残留临时文件: {nm}")
         elif child.is_file() and child.suffix.lower() in (".docx", ".pdf", ".png", ".jpg"):
             errs.append(f"[hygiene] 公司目录顶层存在非规范交付过程文件: {nm}")
+    data_dir = company_dir / "_data"
+    if data_dir.is_dir():
+        for tmp_sub in ("qa", "_tmp"):
+            if (data_dir / tmp_sub).exists():
+                errs.append(f"[hygiene] _data/{tmp_sub}/ 临时目录未清理，请删除后交付")
+    for junk in (".DS_Store", "__pycache__"):
+        hits = sorted(p.relative_to(company_dir).as_posix() for p in company_dir.rglob(junk))
+        for rel in hits:
+            if rel in (".DS_Store", "__pycache__"):
+                continue  # 顶层已在上方报错，避免重复
+            errs.append(f"[hygiene] 存在残留系统/缓存文件: {rel}")
     return errs
 
 
